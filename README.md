@@ -15,7 +15,7 @@ Après la mise à jour du script, lancer une fois le menu Conciergerie > « Rép
 La première synchro crée l'onglet technique `FluxIcal` et la colonne `Flux iCal` dans `Reservations`.
 
 ## Saisie depuis le téléphone (gestion)
-Réservations, logements, liens de calendrier et personnes s'ajoutent et se modifient dans l'application. Un accès « Gestion » ne se crée et ne se retire que dans le classeur. Les liens de calendrier sont secrets : ils ne sont jamais renvoyés à l'application.
+Réservations, logements, liens de calendrier et personnes s'ajoutent et se modifient dans l'application. Le gestionnaire principal (rôle « Gestion » dans le classeur) voit tout ; son accès ne se crée et ne se retire que dans le classeur. Il peut ajouter des gestionnaires (rôle « Gestionnaire ») et leur confier tous les logements ou une liste (colonne « Logements confiés » de l'onglet Codes) : le serveur leur refuse tous les autres. L'onglet Parametres doit proposer « Gestionnaire » dans la liste des rôles.
 Mise en ligne : d'abord les 3 fichiers `apps-script/` (nouvelle version du déploiement existant), puis `index.html`, enfin le menu « Réparer les formules ».
 
 ## Connexion par lien
