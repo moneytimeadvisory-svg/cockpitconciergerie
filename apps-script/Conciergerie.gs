@@ -136,6 +136,7 @@ function cancelMenage_(resId, personId) {
   var t = table_('Menages');
   t.rows.forEach(function (m) {
     if (m['ID réservation'] === resId && m['Statut'] !== 'Terminé' && m['Statut'] !== 'En cours' && m['Statut'] !== 'Annulé') {
+      notifResa_(resId, 'Ménage annulé');
       setCell_(t, m.__row, 'Statut', 'Annulé');
       journal_(personId, 'menage_annule', 'Menages', m['ID'], 'réservation ' + resId + ' annulée');
     }
@@ -147,6 +148,7 @@ function reviveMenage_(resId, personId) {
     var t = table_('Menages');
     setCell_(t, m.__row, 'Statut', m['ID agent'] ? 'Affecté' : 'À affecter');
     journal_(personId, 'menage_rouvert', 'Menages', m['ID'], 'réservation ' + resId + ' réactivée');
+    notifResa_(resId, 'Ménage rétabli');
   });
 }
 
@@ -166,8 +168,9 @@ function syncAll() {
       }
     });
     SpreadsheetApp.flush();
+    notifConflits_();
     return report;
-  } finally { lock.releaseLock(); }
+  } finally { lock.releaseLock(); envoyerNotifs_(); }
 }
 
 /** Un lien iCal est actif sauf si la colonne « Synchro iCal active » vaut « Non ». */
@@ -270,6 +273,7 @@ function syncLink_(id, link, links) {
     var r = byUid[u.event.uid];
     setCell_(tr, r.row, 'Arrivée', dateOf_(u.event.start)); setCell_(tr, r.row, 'Départ', dateOf_(u.event.end));
     journal_(SYSTEM, 'reservation_modifiee', 'Reservations', r.id, u.before.start + '→' + u.before.end + ' devient ' + u.event.start + '→' + u.event.end);
+    if (u.before.end !== u.event.end) notifResa_(r.id, 'Ménage déplacé');
     n.update++;
   });
   d.cancel.forEach(function (r) {
@@ -336,6 +340,7 @@ function updateReservation_(personId, p) {
   Object.keys(o).forEach(function (k) { setCell_(x.t, r.__row, k, o[k]); });
   if (o['Canal']) { if (bloc) cancelMenage_(p.id, personId); else if (r['Canal'] === 'Blocage') reviveMenage_(p.id, personId); }
   completeMenages_(r['ID logement'], personId);
+  if (d !== d0) notifResa_(p.id, 'Ménage déplacé');
   journal_(personId, 'reservation_modifiee', 'Reservations', p.id, canal + ' ' + a + ' → ' + d);
   return { id: p.id, chevauchement: conflictOf_(p.id) };
 }

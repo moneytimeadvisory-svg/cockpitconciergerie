@@ -38,7 +38,7 @@ const ENTETES = {
 
 /** Monte le script avec des logements { id, liens }. flux : adresse -> texte iCal, ou Error pour simuler une panne. */
 function monter({ logements = [], maintenant = '2027-01-10T10:00:00+01:00' } = {}) {
-  const f = {}, etat = { flux: {}, mails: [], now: new Date(maintenant).getTime(), f };
+  const f = {}, etat = { flux: {}, mails: [], push: [], codePush: 201, props: {}, now: new Date(maintenant).getTime(), f };
   Object.keys(ENTETES).forEach(n => { f[n] = feuille(n, [ENTETES[n].flat()]); });
   logements.forEach(l => f.Logements.appendRow([l.id, l.nom || l.id, 'adresse', 'T2', 'P-1', '', l.liens || '', '', 5, l.synchro || '', '', '']));
   [['U-1', 'Gérant', 'Gestion'], ['U-2', 'Agent', 'Ménage']].forEach(p => f.Codes.appendRow([p[0], p[1], p[2], '', 'Oui', '', '', p[0] === 'U-1' ? 'gerant@exemple.fr' : '']));
@@ -49,21 +49,22 @@ function monter({ logements = [], maintenant = '2027-01-10T10:00:00+01:00' } = {
     SpreadsheetApp: { getActive: () => classeur, flush() {} },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     CacheService: { getScriptCache: () => ({ get: k => cache[k] || null, put: (k, x) => { cache[k] = x; } }) },
-    ScriptApp: {}, DriveApp: {}, HtmlService: {}, PropertiesService: {},
+    ScriptApp: {}, DriveApp: { getFolderById: () => { throw new Error('inconnu'); }, createFolder: () => ({ getId: () => 'dossier', createFile: () => ({ getId: () => 'photo-' + crypto.randomUUID() }) }) }, HtmlService: {}, PropertiesService: { getScriptProperties: () => ({ getProperty: k => etat.props[k] || null, setProperty: (k, x) => { etat.props[k] = x; } }) },
     ContentService: { MimeType: { JSON: 1 }, createTextOutput: t => ({ type: 'texte', texte: t, setMimeType() { return this; } }) },
     MailApp: { sendEmail: o => { etat.mails.push(o); } },
     Utilities: {
-      DigestAlgorithm: { SHA_256: 1 }, Charset: { UTF_8: 1 }, getUuid: () => crypto.randomUUID(),
+      base64Decode: s => [...Buffer.from(s, 'base64')], newBlob: b => b,
+      DigestAlgorithm: { SHA_256: 1 }, Charset: { UTF_8: 1 }, getUuid: () => crypto.randomUUID(), base64EncodeWebSafe: x => Buffer.from(typeof x === 'string' ? x : x.map(b => b & 255)).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
       computeDigest: (_, s) => [...crypto.createHash('sha256').update(s).digest()].map(b => b > 127 ? b - 256 : b),
       formatDate(d, tz, fmt) {
         const p = Object.fromEntries(new Intl.DateTimeFormat('fr-FR', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(d).map(x => [x.type, x.value]));
         return fmt.replace('yyyy', p.year).replace('MM', p.month).replace('dd', p.day).replace('HH', p.hour).replace('mm', p.minute).replace('ss', p.second);
       }
     },
-    UrlFetchApp: { fetch(u) { const x = etat.flux[u]; if (x === undefined || x instanceof Error) throw x || new Error('introuvable'); return { getContentText: () => x, getResponseCode: () => 200 }; } }
+    UrlFetchApp: { fetch(u, o) { if (o && o.method === 'post') { etat.push.push({ u, o }); if (etat.codePush instanceof Error) throw etat.codePush; return { getResponseCode: () => etat.codePush }; } const x = etat.flux[u]; if (x === undefined || x instanceof Error) throw x || new Error('introuvable'); return { getContentText: () => x, getResponseCode: () => 200 }; } }
   };
   vm.createContext(ctx);
-  ['Ical.gs', 'Conciergerie.gs', 'Api.gs'].forEach(n => vm.runInContext(fs.readFileSync(path.join(DIR, n), 'utf8'), ctx, { filename: n }));
+  ['Ical.gs', 'Conciergerie.gs', 'Notifs.gs', 'Api.gs'].forEach(n => vm.runInContext(fs.readFileSync(path.join(DIR, n), 'utf8'), ctx, { filename: n }));
   const lignes = n => { const [h, ...r] = f[n].v; return r.map(l => Object.fromEntries(h.map((k, i) => [k, l[i] ?? '']))); };
   return {
     etat, ctx, lignes, f,

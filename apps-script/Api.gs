@@ -33,7 +33,7 @@ var ACCES_ENTETES = ['Empreinte', 'ID personne', 'Type', 'Créé le', 'Expire le
 function acces_() {
   var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName('Acces');
   if (!sh) { sh = ss.insertSheet('Acces'); sh.appendRow(ACCES_ENTETES); sh.setFrozenRows(1); }
-  return table_('Acces');
+  return ensureColumn_(table_('Acces'), 'Abonnement');
 }
 function empreinte_(jeton) { return 'h:' + hex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'acces|' + jeton, Utilities.Charset.UTF_8)); }
 function active_(id) { return table_('Codes').rows.filter(function (c) { return c['ID personne'] === id && c['Actif'] === 'Oui' && !c['Révoqué le']; })[0]; }
@@ -52,7 +52,7 @@ function trouver_(jeton, type) {
   return p ? { t: t, r: r, me: { id: p['ID personne'], nom: p['Nom'], role: p['Rôle'] } } : null;
 }
 /** L'empreinte est effacée mais la ligne reste : aucun numéro de ligne ne bouge pendant une autre exécution. */
-function fermer_(t, r) { setCell_(t, r.__row, 'Empreinte', 'fermé'); setCell_(t, r.__row, 'Expire le', new Date(0)); }
+function fermer_(t, r) { setCell_(t, r.__row, 'Empreinte', 'fermé'); setCell_(t, r.__row, 'Expire le', new Date(0)); setCell_(t, r.__row, 'Abonnement', ''); }
 function fermerTout_(id, type, sauf) {
   var t = acces_();
   t.rows.forEach(function (r) { if (r['ID personne'] === id && r['Empreinte'] !== 'fermé' && r['Empreinte'] !== sauf && (!type || r['Type'] === type)) fermer_(t, r); });
@@ -120,10 +120,11 @@ function api_(token, op) {
       var data = w(me, op.payload || {});
       SpreadsheetApp.getActive().getSheetByName('OpsTraitees').appendRow([op.opId, new Date(), me.id, op.action]);
       return { ok: true, data: data };
-    } finally { lock.releaseLock(); }
+    } finally { lock.releaseLock(); if (NOTIF_EN_ATTENTE_) envoyerNotifs_(); }
   } catch (e) {
     var m = String(e && e.message || e);
-    return { ok: false, error: m === 'SESSION' ? 'Session expirée' : m, session: m === 'SESSION' };
+    // « retry » : panne passagère (serveur occupé, service Google indisponible). Le téléphone garde alors la saisie au lieu de la jeter.
+    return { ok: false, error: m === 'SESSION' ? 'Session expirée' : m, session: m === 'SESSION', retry: m.indexOf('Serveur occupé') === 0 || !!e && e.name === 'Exception' };
   }
 }
 function done_(opId) {
@@ -176,7 +177,23 @@ var READS = {
     var list = menages_().rows.filter(function (m) { return m['ID agent'] === me.id && m['Statut'] !== 'Annulé' && m.date >= min; })
       .map(function (m) { return menageView_(m, false); })
       .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
-    return { today: today_(), menages: list, logements: myLogements_(me) };
+    // Fiches complètes des ménages proches, pour les ouvrir sans réseau. Limité à 7 jours : les consignes d'accès ne restent pas inutilement sur le téléphone.
+    var fin = new Date(); fin.setDate(fin.getDate() + 7); var max = Utilities.formatDate(fin, TZ, 'yyyy-MM-dd');
+    var fiches = menages_().rows.filter(function (m) { return m['ID agent'] === me.id && (m['Statut'] === 'Affecté' || m['Statut'] === 'En cours') && m.date >= min && m.date <= max; })
+      .map(function (m) { return menageView_(m, true); });
+    return { today: today_(), menages: list, fiches: fiches, logements: myLogements_(me) };
+  },
+  /** actif = l'appareil est encore inscrit ici. Sinon l'application se réinscrit d'elle-même. */
+  clePush: function (me) {
+    var cle = PropertiesService.getScriptProperties().getProperty('PUSH_PUBLIQUE'), r = cle ? { cle: cle } : verrou_(function () { return { cle: clesPush_().pub }; });
+    if (!r.cle) throw new Error(r.error);
+    r.actif = abonnes_(me.id).some(function (a) { return a['Empreinte'] === me.acces; });
+    return r;
+  },
+  /** Textes des notifications récentes de la personne, lus par le téléphone quand il est réveillé. */
+  mesNotifs: function (me) {
+    return notifs_().rows.filter(function (n) { return n['ID personne'] === me.id && Date.now() - new Date(n['Créée le']).getTime() < 48 * 3600000; }).slice(-10)
+      .map(function (n) { return { id: n['ID'], cle: n['Clé'], titre: n['Titre'], texte: n['Texte'] }; });
   },
   menageDetail: function (me, p) { need_(me, ['Ménage', 'Gestion']); return menageView_(menageFor_(me, p.id).m, true); },
   listMenages: function (me) {   // gestion : tout le planning + alertes
@@ -323,7 +340,7 @@ function personnes_(me) {
   var vus = {}, now = Date.now();
   acces_().rows.forEach(function (a) {
     if (a['Type'] !== 'appareil' || !(new Date(a['Expire le']).getTime() > now)) return;
-    (vus[a['ID personne']] = vus[a['ID personne']] || []).push({ nom: a['Appareil'], vu: day_(a['Vu le']), ici: a['Empreinte'] === me.acces });
+    (vus[a['ID personne']] = vus[a['ID personne']] || []).push({ nom: a['Appareil'], vu: day_(a['Vu le']), notif: !!a['Abonnement'], ici: a['Empreinte'] === me.acces });
   });
   return table_('Codes').rows.map(function (c) { var id = c['ID personne'], ok = c['Actif'] === 'Oui' && !c['Révoqué le'];
     return { id: id, nom: c['Nom'], role: c['Rôle'], actif: ok, terrain: ROLES_TERRAIN.indexOf(c['Rôle']) > -1, moi: id === me.id, appareils: ok ? vus[id] || [] : [] }; });
@@ -348,6 +365,20 @@ function logementFields_(p, partial) {
 
 // ---------- Écritures ----------
 var WRITES = {
+  /** Notifications de l'appareil en main : son adresse d'envoi est rangée avec son accès et disparaît avec lui. */
+  abonner: function (me, p) {
+    var u = String(p.adresse || ''), t = acces_();
+    if (!PUSH_OK.test(u)) throw new Error('Notifications non prises en charge par ce navigateur');
+    t.rows.forEach(function (a) { if (a['Empreinte'] === me.acces) setCell_(t, a.__row, 'Abonnement', u); else if (a['Abonnement'] === u) setCell_(t, a.__row, 'Abonnement', ''); });
+    if (p.essai) notifier_([me.id], 'essai', 'Notifications activées', 'Vous serez prévenu ici.');
+    return { ok: true };
+  },
+  desabonner: function (me) {
+    var t = acces_(); t.rows.forEach(function (a) { if (a['Empreinte'] === me.acces) setCell_(t, a.__row, 'Abonnement', ''); });
+    return { ok: true };
+  },
+  /** Lien pour soi-même, 15 minutes : sur iPhone, l'application posée sur l'écran d'accueil demande une nouvelle connexion. */
+  monLien: function (me) { journal_(me.id, 'lien_cree', 'Acces', me.id, 'pour soi-même'); return { lien: nouveauLien_(me.id, LIEN_MAIL_H) }; },
   addReservation: function (me, p) { need_(me, ['Gestion']); return addManualReservation_(me.id, p); },
   setReservation: function (me, p) { need_(me, ['Gestion']); return updateReservation_(me.id, p); },
   cancelReservation: function (me, p) { need_(me, ['Gestion']); return cancelReservation_(me.id, p.id); },
@@ -469,6 +500,7 @@ var WRITES = {
     }
     setCell_(x.t, x.m.__row, 'ID agent', p.agent || ''); setCell_(x.t, x.m.__row, 'Statut', p.agent ? 'Affecté' : 'À affecter'); touch_(x.t, x.m);
     journal_(me.id, 'menage_affecte', 'Menages', p.id, p.agent || 'désaffecté');
+    if ((p.agent || '') !== x.m['ID agent']) { notifMenage_(p.agent, x.m, x.m.date, 'Nouveau ménage'); notifMenage_(x.m['ID agent'], x.m, x.m.date, 'Ménage retiré'); }
     return { statut: p.agent ? 'Affecté' : 'À affecter' };
   },
   assignIntervention: function (me, p) {
@@ -483,6 +515,7 @@ var WRITES = {
     if (p.agent && st === 'Ouverte') setCell_(x.t, x.r.__row, 'Statut', 'Planifiée');
     if (!p.agent && st === 'Planifiée') setCell_(x.t, x.r.__row, 'Statut', 'Ouverte');
     journal_(me.id, 'intervention_affectee', 'Interventions', p.id, p.agent || 'désaffectée');
+    if (p.agent && p.agent !== x.r['ID agent']) notifier_([p.agent], 'intervention:' + p.id, 'Nouvelle intervention' + (x.r['Urgence'] === 'Haute' ? ' urgente' : ''), nomLogement_(x.r['ID logement']) + ' : ' + x.r['Description']);
     return { ok: true };
   },
   setIntervention: function (me, p) {
@@ -601,6 +634,7 @@ var WRITES = {
     var ti2 = table_('Interventions'); var r = ti2.rows.filter(function (x) { return x['ID'] === id; })[0];
     setCell_(ti2, r.__row, 'ID tâche', tid);
     journal_(me.id, 'incident_signale', 'Interventions', id, p.logement + ' : ' + desc.substring(0, 80));
+    notifier_(gestion_(me.id), 'incident:' + id, p.urgent ? 'Incident urgent' : 'Incident signalé', nomLogement_(p.logement) + ' : ' + desc);
     return { intervention: id, tache: tid };
   }
 };

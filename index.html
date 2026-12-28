@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cockpit Conciergerie</title>
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-180.png">
+<meta name="theme-color" content="#10303A"><meta name="apple-mobile-web-app-title" content="Conciergerie">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Fraunces:wght@600&display=swap" rel="stylesheet">
 <style>
@@ -107,6 +109,8 @@ h2.sec{font-size:15px;margin:18px 0 8px}
 .bub{display:flex;gap:8px;align-items:flex-start}.bub>div{background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 10px;flex:1;min-width:0}
 .mention{background:#FDE9D6;color:#B4530A;font-weight:600;border-radius:6px;padding:0 4px}.mention.mm{background:var(--orange);color:#fff}.mwrap{position:relative}.mpop{position:absolute;left:0;right:0;bottom:100%;z-index:6;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px rgba(16,40,58,.18);max-height:220px;overflow-y:auto;margin-bottom:4px}.mpop button{display:flex;gap:8px;align-items:center;width:100%;text-align:left;border:0;background:none;padding:10px 12px;font:inherit;cursor:pointer}.mpop button.on,.mpop button:hover{background:#F3F6F6}.mpop small{color:var(--mute)}
 .bub.me>div{background:#EAF3F2;border-color:#cfe2e0}.bub .bh{font-size:12px}.bub .bt{white-space:pre-wrap;margin-top:2px;overflow-wrap:anywhere}
+.propose{display:flex;gap:8px;align-items:center;flex-wrap:wrap;max-width:1100px;margin:12px auto 0;padding:12px 16px;background:#fff;border:1px solid var(--line);border-radius:14px;width:calc(100% - 24px)}.propose span{flex:1 1 100%}.propose .btn{width:auto}
+@media(max-width:480px){.bar>.who{display:none}.bar{gap:8px;padding:12px}.bar>h1{font-size:18px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bar>.net{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bar>button{flex:none}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -134,19 +138,25 @@ const DB={db:null,
   clearKv(){return this.db?this.tx('kv','readwrite',s=>s.clear()):Promise.resolve()},
   add(op){return this.db?this.tx('queue','readwrite',s=>s.add(op)):Promise.reject(new Error('Stockage local indisponible'))},
   all(){return this.db?this.tx('queue','readonly',s=>s.getAll()):Promise.resolve([])},
+  put(op){return this.tx('queue','readwrite',s=>s.put(op))},
   remove(k){return this.tx('queue','readwrite',s=>s.delete(k))}
 };
 
 /* ===== Appels serveur ===== */
 const API_URL=window.COCKPIT_API||'https://script.google.com/macros/s/AKfycbzrb2truwSvmcabRrfYlxm2xemE54lthTCfiegbmIM1fFoJzHX4786cqMUdi3n5hbxaRA/exec';
-async function server(fn,...args){const r=await fetch(API_URL,{method:'POST',redirect:'follow',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({fn,args})});if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
+async function server(fn,...args){
+  const c=new AbortController(),h=setTimeout(()=>c.abort(),60000);      // réseau trop faible : on rend la main, la saisie reste en file
+  try{const r=await fetch(API_URL,{method:'POST',redirect:'follow',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({fn,args}),signal:c.signal});if(!r.ok)throw new Error('HTTP '+r.status);return await r.json()}
+  finally{clearTimeout(h)}}
 const S={token:null,me:null,view:'list',data:null,detail:null,pending:0,online:navigator.onLine,flushing:false,localPhotos:{},filter:'Tous',tab:'Calendrier'};
 
 /* File d'attente : toute écriture passe par ici. Rien n'est perdu sans réseau ; chaque opération est rejouée avec le même opId (dédoublonnée côté serveur). */
 async function enqueue(action,payload){
   const op={opId:uuid(),action,payload,by:S.me.id,at:Date.now()};
-  await DB.add(op); await refreshPending(); flush(); return op;
+  await DB.add(op); await refreshPending(); flush(); arrierePlan(); return op;
 }
+/* Android : le système enverra la file même si l'application est fermée. iPhone ne le permet pas : l'envoi part à la prochaine ouverture. */
+function arrierePlan(){if(navigator.serviceWorker&&window.SyncManager)navigator.serviceWorker.ready.then(g=>g.sync.register('envoi')).catch(()=>{})}
 async function refreshPending(){S.pending=S.me?(await DB.all()).filter(o=>o.by===S.me.id).length:0;paintNet()}
 async function flush(){
   if(S.flushing||!S.token)return; S.flushing=true;
@@ -159,6 +169,7 @@ async function flush(){
       S.online=true;
       if(r.ok){await DB.remove(op.k)}
       else if(r.session){await logout(true);toast('Appareil déconnecté : reconnectez-vous, vos saisies sont conservées',5000);break}
+      else if(r.retry&&(op.essais||0)<30){op.essais=(op.essais||0)+1;await DB.put(op);break}      // panne passagère : on garde et on réessaiera
       else{await DB.remove(op.k);toast('Refusé : '+r.error,4500)}  // erreur logique : inutile de rejouer
       await refreshPending();
     }
@@ -183,7 +194,9 @@ function pickPhoto(){return new Promise(ok=>{const i=document.createElement('inp
   i.onchange=async()=>{if(!i.files[0])return ok(null);try{ok(await compress(i.files[0]))}catch(e){toast(e.message);ok(null)}};i.click()})}
 
 /* ===== Connexion ===== */
-async function logout(){S.token=null;S.me=null;S.data=null;S.detail=null;S.localPhotos={};S.tab='Calendrier';S.filter='Tous';await DB.del('session');const s=$('#sheet');if(s)s.remove();render()}
+async function logout(){S.token=null;S.me=null;S.data=null;S.detail=null;S.localPhotos={};S.tab='Calendrier';S.filter='Tous';await effacerLocal();const s=$('#sheet');if(s)s.remove();render()}
+/* À la déconnexion, listes et consignes d'accès quittent le téléphone. Les saisies non envoyées restent en file. */
+async function effacerLocal(){const u=await DB.get('lastUser');await DB.clearKv();if(u)await DB.set('lastUser',u);couperAbonnement()}
 const lienDans=t=>(/#e=([0-9a-f]{64})/.exec(t||'')||[])[1]||null;
 function appareil(){const u=navigator.userAgent;return /iPhone/.test(u)?'iPhone':/iPad/.test(u)?'iPad':/Android/.test(u)?'Android':/Mac/.test(u)?'Mac':/Windows/.test(u)?'PC Windows':'Ordinateur'}
 /* Le lien se trouve après « # » : il n'est envoyé à aucun serveur tant que la personne n'a pas touché « Entrer ». */
@@ -205,7 +218,7 @@ async function entrer(){
   await DB.set('lastUser',r.me.id);
   S.token=r.token;S.me=r.me;S.data=null;await DB.set('session',{token:r.token,me:r.me,at:Date.now()});
   if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
-  S.view='list';await refreshPending();render();loadList();flush()
+  S.view='list';await refreshPending();render();loadList();flush();reprendreAbonnement()
 }
 async function quitter(){const t=S.token;await logout();try{await server('quitter',t)}catch(e){toast('Déconnecté de cet appareil. Sans réseau, le serveur n’a pas été prévenu.',5000)}}
 function loginHtml(){
@@ -216,16 +229,22 @@ function loginHtml(){
 window.addEventListener('hashchange',()=>{if(lireLien()){const s=$('#sheet');if(s)s.remove();S.view='list';render()}});
 
 /* ===== Chargement ===== */
+function jourLocal(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+const enAttente=async id=>(await DB.all()).filter(o=>o.by===S.me.id&&o.payload&&o.payload.id===id);
+/* Fiches des ménages proches, gardées pour une ouverture sans réseau. Une fiche avec des saisies en attente n'est pas remplacée. */
+async function garderFiches(l){for(const f of l||[])if(!(await enAttente(f.id)).length)await DB.set('d:'+f.id,f)}
 async function loadList(silent){
   if(!S.token)return;
   const action=S.me.role==='Gestion'?'listMenages':S.me.role==='Ménage'?'myMenages':S.me.role==='Jardin et entretien'?'myInterventions':null;
   if(!action){S.data={menages:[],today:'',logements:[]};render();return}
-  try{const r=await server('api',S.token,{action,payload:{}});
+  if(!S.data){const c=await DB.get('cache');if(c&&c.role===S.me.role&&!S.data){S.data=Object.assign(c.data,{today:jourLocal()});if(S.view==='list')render()}}      // la dernière liste s'affiche tout de suite
+  const t=S.token;
+  try{const r=await server('api',t,{action,payload:{}});if(S.token!==t)return;
     if(r.ok&&silent&&S.data&&S.pending>0){S.online=true;paintNet();return}   // une saisie attend : la liste sera relue après son envoi
-    if(r.ok){S.data=r.data;S.online=true;await DB.set('cache',{role:S.me.role,data:r.data})}
+    if(r.ok){S.data=r.data;S.online=true;await DB.set('cache',{role:S.me.role,data:r.data});await garderFiches(r.data.fiches)}
     else if(r.session){await logout(true);return}
     else toast(r.error)
-  }catch(e){S.online=false;const c=await DB.get('cache');if(c&&c.role===S.me.role)S.data=c.data;if(!silent)toast('Hors ligne : dernière liste connue')}
+  }catch(e){if(S.token!==t)return;S.online=false;if(!silent)toast('Hors ligne : dernière liste connue')}
   if(S.view==='list')render();paintNet()
 }
 
@@ -235,14 +254,15 @@ function render(){
   if(!S.token||S.lien){app.innerHTML=`<div class="login"><h1>Cockpit Conciergerie</h1>${loginHtml()}</div>`;
     if($('#lbtn'))$('#lbtn').onclick=S.lien?entrer:demander;if($('#mail'))$('#mail').onkeydown=e=>{if(e.key==='Enter')demander()};
     if($('#lautre'))$('#lautre').onclick=()=>{S.envoye=null;render()};return}
-  const bar=`<div class="bar"><h1>Conciergerie</h1><span class="who">${esc(S.me.nom)}</span><span id="net" class="net"></span><button class="x" style="background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:10px;padding:8px 10px;cursor:pointer" id="out">Quitter</button></div>`;
+  const bar=`<div class="bar"><h1>Conciergerie</h1><span class="who">${esc(S.me.nom)}</span><span id="net" class="net"></span><button class="x" style="background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:10px;padding:8px 10px;cursor:pointer" id="cloche" aria-label="Notifications">🔔</button><button class="x" style="background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:10px;padding:8px 10px;cursor:pointer" id="out">Quitter</button></div>`;
   let body='';
   if(S.me.role==='Ménage')body=agentList();
   else if(S.me.role==='Gestion')body=gestionList();
   else if(S.me.role==='Jardin et entretien')body=jardinList();
   else body=`<main><h2>Bonjour ${esc(S.me.nom)}</h2></main>`;
   const fab=(S.me.role==='Ménage'||S.me.role==='Jardin et entretien')?`<button class="btn or fab" id="inc">Signaler un incident</button>`:'';
-  app.innerHTML=`<div class="hdw">${bar}${S.me.role==='Gestion'?navHtml():''}</div>`+body+fab;
+  app.innerHTML=`<div class="hdw">${bar}${S.me.role==='Gestion'?navHtml():''}</div>`+(S.proposer?`<div class="propose"><span>Être prévenu ${S.me.role==='Gestion'?'d’un incident ou d’un conflit de dates':'quand un travail vous est confié'} ?</span><button class="btn or" id="n-oui">Activer</button><button class="btn ghost" id="n-non">Plus tard</button></div>`:'')+body+fab;
+  $('#cloche').onclick=ecranNotifs;if($('#n-oui'))$('#n-oui').onclick=ecranNotifs;if($('#n-non'))$('#n-non').onclick=async()=>{S.proposer=false;await DB.set('plusTard',1);render()};
   {const nv=document.querySelector('.mainnav'),on=nv&&nv.querySelector('.on');if(on)nv.scrollLeft=on.offsetLeft-(nv.clientWidth-on.clientWidth)/2};
   $('#out').onclick=()=>{if(confirme($('#out'),'Confirmer ?'))quitter()};if($('#inc'))$('#inc').onclick=()=>openIncident();
   document.querySelectorAll('[data-open]').forEach(e=>e.onclick=()=>openDetail(e.dataset.open));
@@ -428,10 +448,12 @@ function bindFeed(k){const send=async()=>{const n=$('#tnote');if(!n)return;const
 
 /* ===== Fenêtre de détail d'un ménage (plein écran, sortie toujours visible) ===== */
 async function openDetail(id){
-  let det=null;
-  try{const r=await server('api',S.token,{action:'menageDetail',payload:{id}});
+  let det=null;const att=await enAttente(id),loc=att.length?await DB.get('d:'+id):null;
+  if(att.length&&!S.localPhotos[id]){const ph=att.filter(o=>o.action==='addPhoto').map(o=>o.payload.data);if(ph.length)S.localPhotos[id]=ph}
+  if(loc)det=loc;else try{const r=await server('api',S.token,{action:'menageDetail',payload:{id}});
     if(r.ok){det=r.data;await DB.set('d:'+id,det)}else if(r.session){await logout(true);return}else{toast(r.error);return}
-  }catch(e){S.online=false;det=await DB.get('d:'+id);if(!det){toast('Hors ligne : détail indisponible');return}}
+  }catch(e){S.online=false;det=await DB.get('d:'+id);if(!det){toast('Hors ligne : fiche non gardée sur ce téléphone');return}}
+  if(!S.token)return;
   S.detail=det;S.view='detail';paintDetail()}
 function closeSheet(){const s=$('#sheet');if(s)s.remove();S.view='list';S.detail=null;loadList(true)}
 function paintDetail(){
@@ -453,13 +475,13 @@ function paintDetail(){
   el.querySelectorAll('[data-pt]').forEach(c=>c.onchange=()=>{const p=d.points.find(x=>x.id===c.dataset.pt);p.coche=c.checked;saveProgress();paintDetail()});
   if($('#linge'))$('#linge').onchange=saveProgress;
   if($('#start'))$('#start').onclick=async()=>{d.statut='En cours';await enqueue('startMenage',{id:d.id});await DB.set('d:'+d.id,d);paintDetail()};
-  if($('#addph'))$('#addph').onclick=async()=>{const u=await pickPhoto();if(!u)return;(S.localPhotos[d.id]=S.localPhotos[d.id]||[]).push(u);d.photos=(d.photos||0)+1;await enqueue('addPhoto',{id:d.id,data:u});paintDetail()};
+  if($('#addph'))$('#addph').onclick=async()=>{const u=await pickPhoto();if(!u)return;(S.localPhotos[d.id]=S.localPhotos[d.id]||[]).push(u);d.photos=(d.photos||0)+1;await enqueue('addPhoto',{id:d.id,data:u});await DB.set('d:'+d.id,d);paintDetail()};
   if($('#fin'))$('#fin').onclick=async()=>{const rest=d.points.filter(p=>!p.coche).length;
     if(rest&&S.finAsk!==d.id){S.finAsk=d.id;$('#fin').textContent='Confirmer : '+rest+' point(s) non coché(s)';return}S.finAsk=null;
     await saveProgress();d.statut='Terminé';await enqueue('finishMenage',{id:d.id});await DB.set('d:'+d.id,d);toast('Ménage terminé');closeSheet()}
 }
 async function saveProgress(){const d=S.detail;if(!d||d.statut!=='En cours')return;
-  await enqueue('saveProgress',{id:d.id,coches:d.points.filter(p=>p.coche).map(p=>p.id),linge:($('#linge')||{}).value||d.linge||''});if($('#linge'))d.linge=$('#linge').value}
+  await enqueue('saveProgress',{id:d.id,coches:d.points.filter(p=>p.coche).map(p=>p.id),linge:($('#linge')||{}).value||d.linge||''});if($('#linge'))d.linge=$('#linge').value;await DB.set('d:'+d.id,d)}
 async function loadPhotos(d){toast('Chargement des photos…');const box=$('#phs');box.innerHTML='';
   for(const fid of d.photoIds||[]){try{const r=await server('api',S.token,{action:'getPhoto',payload:{fileId:fid}});if(r.ok)box.insertAdjacentHTML('beforeend',`<img src="${r.data}">`)}catch(e){toast('Hors ligne');break}}}
 
@@ -619,7 +641,7 @@ function formPersonne(x){
    <label class="fld full">Rôle<select class="field" id="p-role" ${isNew?'':'disabled'}>${ROLES.map(q=>optH(q,q,isNew?'Ménage':x.role)).join('')}</select></label>
    <div class="fld full rb"><button class="btn or" id="p-ok" type="button">${isNew?'Ajouter et préparer son lien':'Enregistrer le nom'}</button></div></form>`}
    ${isNew?'<p class="mute">La personne ne verra que le travail que vous lui affectez, jamais le nom des voyageurs.</p>':`<h2>${moi?'Mes appareils':'Accès'}</h2>
-   ${!x.actif?'<p class="mute">Cette personne n’a plus accès à l’application.</p>':ap.length?ap.map(a=>`<div class="card static"><div class="grow"><b>${esc(a.nom)}${a.ici?' (celui-ci)':''}</b><span class="mute">Utilisé le ${fmtDate(a.vu)}</span></div></div>`).join(''):'<p class="mute">Aucun appareil connecté pour l’instant.</p>'}
+   ${!x.actif?'<p class="mute">Cette personne n’a plus accès à l’application.</p>':ap.length?ap.map(a=>`<div class="card static"><div class="grow"><b>${esc(a.nom)}${a.ici?' (celui-ci)':''}</b><span class="mute">Utilisé le ${fmtDate(a.vu)} · notifications ${a.notif?'actives':'non activées'}</span></div></div>`).join(''):'<p class="mute">Aucun appareil connecté pour l’instant.</p>'}
    <div class="rb"><button class="btn or" id="p-lien" type="button">${moi?'Connecter un autre appareil':x.actif?'Envoyer un accès':'Redonner un accès'}</button>${ap.filter(a=>!a.ici).length?`<button class="btn ghost" id="p-dec" type="button">${moi?'Déconnecter mes autres appareils':'Téléphone perdu : tout déconnecter'}</button>`:''}${x.actif&&!moi?'<button class="btn ghost" id="p-x" type="button">Retirer l’accès</button>':''}</div>`}`);
   if($('#p-ok'))$('#p-ok').onclick=async()=>{const nom=$('#p-nom').value.trim();if(!nom){toast('Donnez un nom');return}
     if(!isNew){x.nom=nom;await enqueue('setPersonne',{id:x.id,nom});toast('Enregistré'+SUITE(),2500);finFeuille();return}
@@ -677,12 +699,58 @@ function openIncident(){
     el.remove();S.view=S.detail?'detail':'list';toast('Incident enregistré'+(S.online?'':' · sera envoyé au retour du réseau'),3500)}
 }
 
+/* ===== Notifications ===== */
+const IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(/Mac/.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
+const pushPossible=()=>'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
+const enOctets=b=>Uint8Array.from(atob(b.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+async function abonnement(){if(!pushPossible())return null;const g=await navigator.serviceWorker.getRegistration();return g?g.pushManager.getSubscription():null}
+async function abonner(cle,essai){
+  const g=await navigator.serviceWorker.ready;let a=await g.pushManager.getSubscription();
+  if(!a)a=await Promise.race([g.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:enOctets(cle)}),new Promise((_,ko)=>setTimeout(()=>ko(new Error('le service de notifications ne répond pas, réessayez')),45000))]);
+  const r=await server('api',S.token,{opId:uuid(),action:'abonner',payload:{adresse:a.endpoint,essai:!!essai}});if(!r.ok)throw new Error(r.error);
+  await DB.set('abo',a.endpoint)}
+/* Autorisation déjà donnée : l'abonnement suit la connexion, et se répare si le navigateur a changé d'adresse. */
+async function reprendreAbonnement(){
+  try{if(!S.token)return;
+    if(pushPossible()&&Notification.permission==='granted'&&!(await DB.get('sansNotif'))){const a=await abonnement(),r=await server('api',S.token,{action:'clePush',payload:{}});
+      if(r.ok&&(!r.data.actif||!a||a.endpoint!==await DB.get('abo'))){if(a&&!r.data.actif)await a.unsubscribe();await abonner(r.data.cle)}return}
+    const non=await DB.get('plusTard');S.proposer=!non&&(pushPossible()?Notification.permission==='default':IOS&&!navigator.standalone);if(S.proposer&&S.view==='list')render()
+  }catch(e){}}
+async function couperAbonnement(){try{const a=await abonnement();if(a)await a.unsubscribe()}catch(e){}}
+async function ecranNotifs(){
+  const quoi=S.me.role==='Gestion'?'un incident signalé ou deux réservations qui se chevauchent':S.me.role==='Ménage'?'un ménage confié, déplacé ou annulé':'une nouvelle intervention';
+  const intro=`<p>Votre téléphone vous prévient pour ${quoi}, même application fermée.</p>`;
+  if(!pushPossible()){
+    if(!IOS||navigator.standalone){feuille('Notifications',intro+'<div class="alert">Ce navigateur ne permet pas les notifications. Mettez le téléphone à jour, ou utilisez Chrome sur Android et Safari sur iPhone.</div>');return}
+    feuille('Notifications',intro+`<p>Sur iPhone, il faut d'abord poser l'application sur l'écran d'accueil :</p>
+      <div class="card static"><div class="grow"><b>1. Copiez votre lien de connexion</b><span class="mute">Valable 15 minutes, une seule fois.</span></div></div><button class="btn or big" id="n-lien" type="button">Copier mon lien</button><textarea id="n-txt" class="hide" readonly rows="3"></textarea>
+      <div class="card static" style="margin-top:12px"><div class="grow"><b>2. Dans Safari, touchez Partager, puis « Sur l'écran d'accueil »</b></div></div>
+      <div class="card static"><div class="grow"><b>3. Ouvrez l'application depuis sa nouvelle icône</b><span class="mute">Collez le lien à la place de l'e-mail, puis touchez 🔔 et « Activer ».</span></div></div>`);
+    $('#n-lien').onclick=async()=>{const b=$('#n-lien'),r=await direct(b,'monLien',{});if(!r||!r.data)return;b.disabled=false;
+      try{await navigator.clipboard.writeText(r.data.lien);b.textContent='Lien copié ✓'}catch(e){const t=$('#n-txt');t.classList.remove('hide');t.value=r.data.lien;t.select();b.textContent='Copiez le lien ci-dessous'}};return}
+  if(Notification.permission==='denied'){feuille('Notifications',intro+'<div class="alert">Les notifications sont bloquées pour cette application. Autorisez-les dans les réglages du téléphone ou du navigateur, puis revenez ici.</div>');return}
+  const actif=Notification.permission==='granted'&&await abonnement()&&await DB.get('abo');
+  if(actif){feuille('Notifications',intro+'<div class="card static"><div class="grow"><b>Activées sur cet appareil</b></div></div><div class="rb"><button class="btn or" id="n-essai" type="button">Envoyer un essai</button><button class="btn ghost" id="n-stop" type="button">Désactiver</button></div>');
+    $('#n-essai').onclick=async()=>{const b=$('#n-essai');if(await direct(b,'abonner',{adresse:await DB.get('abo'),essai:true})){b.disabled=false;toast('Essai envoyé : il arrive dans quelques secondes',4000)}};
+    $('#n-stop').onclick=async()=>{if(!await direct($('#n-stop'),'desabonner',{}))return;await couperAbonnement();await DB.del('abo');await DB.set('sansNotif',1);toast('Notifications désactivées');finFeuille()};return}
+  feuille('Notifications',intro+'<button class="btn or big" id="n-go" type="button" disabled>Activer les notifications</button><p class="mute">Le contenu n’est jamais confié à Apple ni à Google : ils réveillent l’application, qui vient le lire elle-même.</p>');
+  const b=$('#n-go');let cle;
+  try{const r=await server('api',S.token,{action:'clePush',payload:{}});if(!r.ok)throw 0;cle=r.data.cle;b.disabled=false}catch(e){toast('Pas de réseau : réessayez une fois connecté',4000);return}
+  b.onclick=async()=>{b.disabled=true;
+    try{if(await Notification.requestPermission()!=='granted'){toast('Autorisation refusée',4000);b.disabled=false;return}
+      b.textContent='Activation…';
+      await abonner(cle,true);await DB.del('sansNotif');S.proposer=false;toast('Notifications activées',3000);finFeuille()}
+    catch(e){toast('Activation impossible : '+(e.message||e),6000);b.textContent='Activer les notifications';b.disabled=false}}}
+
 /* ===== Démarrage ===== */
+if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).catch(()=>{});
+  navigator.serviceWorker.addEventListener('message',e=>{if(e.data==='nouveau'&&S.token&&S.view==='list')loadList(true)})}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&S.token){if(S.pending>0)flush();else if(S.view==='list')loadList(true)}});
 (async function(){
   try{await DB.open()}catch(e){toast('Stockage local indisponible : la saisie hors ligne ne sera pas conservée',6000)}
   const s=await DB.get('session');
   lireLien();
-  if(s){S.token=s.token;S.me=s.me;render();await refreshPending();loadList();flush()}
+  if(s){S.token=s.token;S.me=s.me;render();await refreshPending();loadList();flush();reprendreAbonnement()}
   else render();
 })();
 </script>

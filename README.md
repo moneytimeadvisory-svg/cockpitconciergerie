@@ -20,3 +20,8 @@ Mise en ligne : d'abord les 3 fichiers `apps-script/` (nouvelle version du dépl
 
 ## Connexion par lien
 Pas de code personnel. Le gérant reçoit un lien par e-mail (15 minutes, une seule fois), l'équipe un lien partagé par le gérant (48 h, une seule fois). L'appareil reste connecté et se déconnecte après 30 jours sans utilisation. L'onglet « Acces » ne contient que des empreintes. L'e-mail du gérant se change seulement dans le classeur : menu Conciergerie > Me connecter.
+
+## Sans réseau et notifications
+`sw.js` garde la page sur le téléphone. Les ménages des 7 prochains jours sont gardés avec leur fiche ; ils sont effacés à la déconnexion. Les saisies et photos attendent dans une file et partent au retour du réseau (sur Android, même application fermée ; sur iPhone, à la prochaine ouverture).
+`apps-script/Notifs.gs` prévient l'agent (ménage confié, déplacé, annulé), l'intervenant et la gestion (incident, chevauchement). Le message confié à Apple ou Google est vide. La clé privée est créée au premier usage dans les propriétés du script. Sur iPhone, il faut d'abord poser l'application sur l'écran d'accueil.
+Essais : `node --test tests/*.test.js`, puis `node tests/navigateur.js` (Chrome requis).
