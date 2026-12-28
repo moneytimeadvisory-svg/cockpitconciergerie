@@ -13,3 +13,7 @@ Les sources Apps Script de référence sont dans `apps-script/`. Les données re
 Dans l'onglet `Logements`, colonne `Lien iCal` : coller un lien par ligne dans la même cellule (Airbnb, puis Booking).
 Après la mise à jour du script, lancer une fois le menu Conciergerie > « Réparer les formules ».
 La première synchro crée l'onglet technique `FluxIcal` et la colonne `Flux iCal` dans `Reservations`.
+
+## Saisie depuis le téléphone (gestion)
+Réservations, logements, liens de calendrier et personnes s'ajoutent et se modifient dans l'application. Un accès « Gestion » ne se crée et ne se retire que dans le classeur. Les liens de calendrier sont secrets : ils ne sont jamais renvoyés à l'application.
+Mise en ligne : d'abord les 3 fichiers `apps-script/` (nouvelle version du déploiement existant), puis `index.html`, enfin le menu « Réparer les formules ».

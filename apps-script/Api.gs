@@ -129,7 +129,7 @@ var READS = {
       .map(function (c) { return { id: c['ID personne'], nom: c['Nom'] }; });
     var list = menages_().rows.filter(function (m) { return m['Statut'] !== 'Annulé'; }).map(function (m) { return menageView_(m, false); })
       .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
-    return { today: today_(), menages: list, agents: agents, alertes: alerts(), logements: allLogements_(), work: work_(), plan: planning_() };
+    return { today: today_(), menages: list, agents: agents, alertes: alerts(), logements: allLogements_(), work: work_(), plan: planning_(), personnes: personnes_() };
   },
   /** Intervenant (Jardin et entretien) : ses interventions non closes, avec adresse et consignes d'accès. */
   myInterventions: function (me) {
@@ -161,13 +161,13 @@ function planning_() {
   });
   var resas = vues.filter(function (v) { return !cache[v.id]; }).map(function (v) {
     var r = info[v.id];
-    return { id: v.id, logement: v.logement, start: v.start, end: v.end, canal: [v.canal].concat(canaux[v.id] || []).join(' + '), bloc: v.icalBloc,
+    return { id: v.id, logement: v.logement, start: v.start, end: v.end, canal: [v.canal].concat(canaux[v.id] || []).join(' + '), bloc: v.icalBloc, manuelle: r['Source'] === 'Manuelle',
       voyageur: r['Voyageur (saisi à la main)'] || '', caution: r['Caution (statut)'] || '' };
   });
   var logements = ref_('Logements').rows.map(function (l) {
     var s = l['Dernière synchro iCal'];
     return { id: l['ID'], nom: l['Nom'], adresse: l['Adresse'] || '', type: l['Type'] || '', proprio: l['ID propriétaire'] || '', consignes: l['Consignes d\'accès'] || '',
-      ical: !!l['Lien iCal'], icalActif: !icalOff_(l), synchro: s instanceof Date ? Utilities.formatDate(s, TZ, 'dd/MM HH:mm') : '' };
+      ical: !!l['Lien iCal'], liens: links_(l).map(function (k) { return k.canal; }), icalActif: !icalOff_(l), synchro: s instanceof Date ? Utilities.formatDate(s, TZ, 'dd/MM HH:mm') : '' };
   });
   return { resas: resas, logements: logements };
 }
@@ -260,8 +260,87 @@ function myLogements_(me) {
 }
 function allLogements_() { return ref_('Logements').rows.map(function (l) { return { id: l['ID'], nom: l['Nom'] }; }); }
 
+// ---------- Saisie depuis le téléphone (gestion) ----------
+/** Rôles gérables depuis l'application. Un code « Gestion » ne se crée ni ne se retire que dans le classeur : pas de blocage ni d'élévation depuis un téléphone. */
+var ROLES_TERRAIN = ['Ménage', 'Jardin et entretien'];
+function personnes_() {
+  return table_('Codes').rows.map(function (c) { return { id: c['ID personne'], nom: c['Nom'], role: c['Rôle'], actif: c['Actif'] === 'Oui' && !c['Révoqué le'], terrain: ROLES_TERRAIN.indexOf(c['Rôle']) > -1 }; });
+}
+function terrain_(id) {
+  var t = table_('Codes'), r = t.rows.filter(function (x) { return x['ID personne'] === id; })[0];
+  if (!r) throw new Error('Personne inconnue');
+  if (ROLES_TERRAIN.indexOf(r['Rôle']) < 0) throw new Error('Un accès Gestion se modifie dans le classeur');
+  return { t: t, r: r };
+}
+function nom_(v, quoi) { var n = safe_(v, 80); if (!n) throw new Error('Donnez un nom ' + quoi); return n; }
+function logementFields_(p, partial) {
+  var o = {}, has = function (k) { return p[k] !== undefined && p[k] !== null; };
+  if (has('nom') || !partial) o['Nom'] = nom_(p.nom, 'au logement');
+  if (has('type')) o['Type'] = safe_(p.type, 40);
+  if (has('adresse')) o['Adresse'] = safe_(p.adresse, 200);
+  if (has('consignes')) o['Consignes d\'accès'] = safe_(p.consignes, 1000);
+  return o;
+}
+
 // ---------- Écritures ----------
 var WRITES = {
+  addReservation: function (me, p) { need_(me, ['Gestion']); return addManualReservation(me.id, p); },
+  setReservation: function (me, p) { need_(me, ['Gestion']); return updateReservation(me.id, p); },
+  cancelReservation: function (me, p) { need_(me, ['Gestion']); return cancelReservation(me.id, p.id); },
+  addLogement: function (me, p) {
+    need_(me, ['Gestion']);
+    var o = logementFields_(p, false), t = table_('Logements');
+    o['ID'] = nextId_(t, 'L', 3); appendRow_(t, o); delete MEMO_['Logements'];
+    journal_(me.id, 'logement_cree', 'Logements', o['ID'], o['Nom']);
+    return { id: o['ID'] };
+  },
+  setLogement: function (me, p) {
+    need_(me, ['Gestion']);
+    var o = logementFields_(p, true), x = rowById_('Logements', p.id, 'Logement'), keys = Object.keys(o);
+    if (!keys.length) throw new Error('Rien à modifier');
+    keys.forEach(function (k) { setCell_(x.t, x.r.__row, k, o[k]); }); delete MEMO_['Logements'];
+    journal_(me.id, 'logement_modifie', 'Logements', p.id, keys.join(', '));
+    return { id: p.id };
+  },
+  /** Liens de calendrier : secrets, donc jamais renvoyés à l'application ni recopiés dans le journal. Lus aussitôt pour confirmer qu'ils marchent. */
+  setLiens: function (me, p) {
+    need_(me, ['Gestion']);
+    var liens = splitLinks_(p.liens), x = rowById_('Logements', p.id, 'Logement');
+    if (!liens.length || !liens.every(function (u) { return /^https:\/\/[^\s"'<>]+$/.test(u); })) throw new Error('Collez un lien complet, qui commence par https://');
+    if (p.mode !== 'ajouter' && p.mode !== 'remplacer') throw new Error('Mode inconnu');
+    if (p.mode === 'ajouter') liens = splitLinks_([x.r['Lien iCal']].concat(liens).join('\n')).filter(function (u) { return u.indexOf('exemple.invalid') < 0; });
+    if (liens.length > 6) throw new Error('6 liens au maximum par logement');
+    setCell_(x.t, x.r.__row, 'Lien iCal', liens.join('\n')); delete MEMO_['Logements'];
+    journal_(me.id, 'liens_ical', 'Logements', p.id, p.mode + ' : ' + liens.length + ' lien(s)');
+    return { lecture: syncLogement_(rowById_('Logements', p.id, 'Logement').r) };
+  },
+  addPersonne: function (me, p) {
+    need_(me, ['Gestion']);
+    if (ROLES_TERRAIN.indexOf(p.role) < 0) throw new Error('Rôle non autorisé depuis l\'application');
+    var nom = nom_(p.nom, 'à la personne'), t = table_('Codes'), max = 0;
+    if (t.rows.some(function (c) { return c['Actif'] === 'Oui' && String(c['Nom']).toLowerCase() === nom.toLowerCase(); })) throw new Error('Une personne active porte déjà ce nom');
+    t.rows.forEach(function (c) { var n = parseInt(String(c['ID personne']).replace(/^\D+/, ''), 10); if (n > max) max = n; });
+    var id = 'U-' + ('00' + (max + 1)).slice(-Math.max(3, String(max + 1).length));
+    appendRow_(t, { 'ID personne': id, 'Nom': nom, 'Rôle': p.role, 'Actif': 'Non' }); delete MEMO_['Codes'];
+    journal_(me.id, 'personne_creee', 'Codes', id, nom + ' (' + p.role + ')');
+    return { id: id, code: generateCode_(id, me.id) };
+  },
+  setPersonne: function (me, p) {
+    need_(me, ['Gestion']);
+    var x = terrain_(p.id); setCell_(x.t, x.r.__row, 'Nom', nom_(p.nom, 'à la personne')); delete MEMO_['Codes'];
+    journal_(me.id, 'personne_modifiee', 'Codes', p.id, 'nom');
+    return { id: p.id };
+  },
+  newCode: function (me, p) { need_(me, ['Gestion']); terrain_(p.id); return { id: p.id, code: generateCode_(p.id, me.id) }; },
+  /** Retire l'accès et remet à affecter ce qui restait à faire par cette personne. */
+  revokePersonne: function (me, p) {
+    need_(me, ['Gestion']);
+    terrain_(p.id); revokeCode_(p.id, me.id); delete MEMO_['Codes'];
+    var m = table_('Menages'), i = table_('Interventions'), n = 0;
+    m.rows.forEach(function (r) { if (r['ID agent'] === p.id && r['Statut'] === 'Affecté') { setCell_(m, r.__row, 'ID agent', ''); setCell_(m, r.__row, 'Statut', 'À affecter'); n++; } });
+    i.rows.forEach(function (r) { if (r['ID agent'] === p.id && r['Statut'] === 'Planifiée') { setCell_(i, r.__row, 'ID agent', ''); setCell_(i, r.__row, 'Statut', 'Ouverte'); n++; } });
+    return { id: p.id, aReaffecter: n };
+  },
   startMenage: function (me, p) {
     need_(me, ['Ménage']);
     var x = menageFor_(me, p.id), s = x.m['Statut'];
@@ -462,7 +541,7 @@ function savePhoto_(dataUrl, label) {
 }
 
 // ---------- Gestion des codes (depuis le menu du classeur) ----------
-function generateCode_(personId) {
+function generateCode_(personId, par) {
   var t = ref_('Codes'), r = t.rows.filter(function (x) { return x['ID personne'] === personId; })[0];
   if (!r) throw new Error('Personne inconnue');
   var alpha = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', code = '';
@@ -471,14 +550,14 @@ function generateCode_(personId) {
   var h = hex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'cockpit|' + code, Utilities.Charset.UTF_8));
   setCell_(t, r.__row, 'Empreinte du code (SHA-256)', h); setCell_(t, r.__row, 'Actif', 'Oui');
   setCell_(t, r.__row, 'Créé le', dateOf_(today_())); setCell_(t, r.__row, 'Révoqué le', '');
-  journal_(SYSTEM, 'code_genere', 'Codes', personId, '');
+  journal_(par || SYSTEM, 'code_genere', 'Codes', personId, '');
   return code;     // affiché une seule fois, jamais stocké en clair
 }
-function revokeCode_(personId) {
+function revokeCode_(personId, par) {
   var t = ref_('Codes'), r = t.rows.filter(function (x) { return x['ID personne'] === personId; })[0];
   if (!r) throw new Error('Personne inconnue');
   setCell_(t, r.__row, 'Actif', 'Non'); setCell_(t, r.__row, 'Révoqué le', dateOf_(today_()));
-  journal_(SYSTEM, 'code_revoque', 'Codes', personId, '');
+  journal_(par || SYSTEM, 'code_revoque', 'Codes', personId, '');
 }
 function menuGenerateCode() {
   var ui = SpreadsheetApp.getUi(), a = ui.prompt('Générer un code personnel', 'ID de la personne (ex. U-002). L\'ancien code cesse de fonctionner.', ui.ButtonSet.OK_CANCEL);

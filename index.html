@@ -52,7 +52,7 @@ textarea{min-height:90px}
 .grid{display:grid;grid-template-columns:1fr;gap:0}
 @media(min-width:760px){.grid{grid-template-columns:1fr 1fr;column-gap:12px}}
 .alert{border-left:4px solid var(--red);background:#fff;border-radius:10px;padding:10px 12px;margin:6px 0}
-.hide{display:none}
+.hide{display:none!important}.cal td[data-jour]{cursor:pointer}
 
 .kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:6px 0 14px}
 @media(max-width:700px){.kpis{gap:6px}.kpi{padding:8px 8px}.kpi b{font-size:20px!important}.kpi span{font-size:11px!important}}
@@ -102,7 +102,7 @@ h2.sec{font-size:15px;margin:18px 0 8px}
 .mainnav .cnt{display:inline-block;min-width:18px;text-align:center;font-size:11px;border-radius:999px;padding:1px 6px;margin-left:4px;background:rgba(255,255,255,.2);color:#fff}.mainnav .cnt.new{background:var(--orange)}
 .tform{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0 18px}.tform .full{grid-column:1/-1}
 .fld{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:var(--mute);min-width:0}.fld .field,.fld textarea{font-weight:400;color:var(--ink)}
-.fld a{font-weight:600;color:var(--teal);margin-left:6px}.fld.rb{display:flex;flex-direction:row;gap:8px;flex-wrap:wrap}.fld.rb .btn{flex:1 1 140px}
+.fld a{font-weight:600;color:var(--teal);margin-left:6px}.rb{display:flex;gap:8px;flex-wrap:wrap}.fld.rb{display:flex;flex-direction:row;gap:8px;flex-wrap:wrap}.fld.rb .btn{flex:1 1 140px}
 .fil{display:flex;flex-direction:column;gap:10px;max-height:320px;overflow-y:auto;margin-bottom:10px}
 .bub{display:flex;gap:8px;align-items:flex-start}.bub>div{background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 10px;flex:1;min-width:0}
 .mention{background:#FDE9D6;color:#B4530A;font-weight:600;border-radius:6px;padding:0 4px}.mention.mm{background:var(--orange);color:#fff}.mwrap{position:relative}.mpop{position:absolute;left:0;right:0;bottom:100%;z-index:6;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px rgba(16,40,58,.18);max-height:220px;overflow-y:auto;margin-bottom:4px}.mpop button{display:flex;gap:8px;align-items:center;width:100%;text-align:left;border:0;background:none;padding:10px 12px;font:inherit;cursor:pointer}.mpop button.on,.mpop button:hover{background:#F3F6F6}.mpop small{color:var(--mute)}
@@ -202,6 +202,7 @@ async function loadList(silent){
   const action=S.me.role==='Gestion'?'listMenages':S.me.role==='Ménage'?'myMenages':S.me.role==='Jardin et entretien'?'myInterventions':null;
   if(!action){S.data={menages:[],today:'',logements:[]};render();return}
   try{const r=await server('api',S.token,{action,payload:{}});
+    if(r.ok&&silent&&S.data&&S.pending>0){S.online=true;paintNet();return}   // une saisie attend : la liste sera relue après son envoi
     if(r.ok){S.data=r.data;S.online=true;await DB.set('cache',{role:S.me.role,data:r.data})}
     else if(r.session){await logout(true);return}
     else toast(r.error)
@@ -228,7 +229,7 @@ function render(){
   $('#out').onclick=()=>logout(true);if($('#inc'))$('#inc').onclick=()=>openIncident();
   document.querySelectorAll('[data-open]').forEach(e=>e.onclick=()=>openDetail(e.dataset.open));
   document.querySelectorAll('[data-iopen]').forEach(e=>e.onclick=()=>openIntervention(e.dataset.iopen));
-  bindGestion();paintNet()
+  bindGestion();bindSaisie();paintNet()
 }
 function menageCard(m,showAgent){const t=S.data.today,c=m.statut==='Terminé'?'isdone':m.statut==='À affecter'?'late':m.date===t?'today':m.date<t?'late':'soon';
   return rowH(c,`data-open="${esc(m.id)}"`,esc(m.logement.nom),`${esc(m.jour||'')} ${fmtDate(m.date)} · ${m.coches}/${m.total} points · ${m.photos} photo(s)`+(showAgent?' · '+esc(m.agent||'non affecté'):'')+(m.logement.adresse?'<br>'+esc(m.logement.adresse):''),pill(m.statut))}
@@ -240,7 +241,7 @@ function agentList(){
 function gestionList(){
   const d=S.data;if(!d)return '<main><p class="mute">Chargement…</p></main>';
   let inner='';
-  if(S.tab==='Ma journée')inner=journeeHtml(d);else if(S.tab==='Calendrier')inner=calendrierHtml(d);else if(S.tab==='Logements')inner=logementsHtml(d);else if(S.tab==='Interventions')inner=interventionsHtml(d);else if(S.tab==='Tâches')inner=tachesHtml(d);else if(S.tab==='Alertes'){const a=d.alertes||{};
+  if(S.tab==='Ma journée')inner=journeeHtml(d);else if(S.tab==='Calendrier')inner=calendrierHtml(d);else if(S.tab==='Logements')inner=logementsHtml(d);else if(S.tab==='Personnes')inner=personnesHtml(d);else if(S.tab==='Interventions')inner=interventionsHtml(d);else if(S.tab==='Tâches')inner=tachesHtml(d);else if(S.tab==='Alertes'){const a=d.alertes||{};
     const h=alertesListe(d).join('')+
       (a.unassignedMenages||[]).map(i=>{const m=d.menages.find(x=>x.id===i);return `<div class="alert"><b>Ménage non affecté</b> ${m?esc(m.logement.nom)+', '+esc(m.jour)+' '+fmtDate(m.date):esc(i)}</div>`}).join('')+doublonsListe(d).join('');inner=pgHead('Conciergerie','Alertes')+(h?'<div class="tlist">'+h+'</div>':'<div class="empty">Aucune alerte. 👍</div>')}
   else{const f=S.filter||'Tous',t=d.today,M=d.menages.filter(m=>m.statut!=='Annulé');
@@ -330,7 +331,7 @@ function bindGestion(){
     w.taches.push({id:'…',titre,echeance:$('#tdate').value,responsable:S.me.id,statut:'À faire',logement:'',intervention:''});
     await enqueue('addTache',{titre,echeance:$('#tdate').value});toast('Tâche ajoutée'+(S.online?'':' · sera envoyée au retour du réseau'),3000);render()}}
 
-const TABS=['Calendrier','Ma journée','Ménages','Logements','Interventions','Tâches','Alertes'],T_PR=['Haute','Normale','Basse'];
+const TABS=['Calendrier','Ma journée','Ménages','Logements','Personnes','Interventions','Tâches','Alertes'],T_PR=['Haute','Normale','Basse'];
 function navHtml(){const d=S.data;let n={};if(d){const w=d.work||{},a=d.alertes||{},t=d.today;
   n={'Ménages':d.menages.filter(m=>m.statut==='À affecter').length,'Interventions':(w.interventions||[]).filter(i=>i.statut!=='Clôturée'&&i.urgence==='Haute').length,
      'Tâches':(w.taches||[]).filter(k=>k.statut!=='Faite'&&k.echeance&&k.echeance<=t).length,'Alertes':(a.overlaps||[]).length+(a.staleSyncs||[]).length+(a.unassignedMenages||[]).length}}
@@ -479,10 +480,10 @@ function calendrierHtml(d){
   const head=days.map(x=>`<th class="${x===d.today?'tdy':''}">${x.slice(8)}<small>${['di','lu','ma','me','je','ve','sa'][new Date(x+'T12:00:00').getDay()]}</small></th>`).join('');
   const rows=p.logements.map(l=>{const rs=p.resas.filter(r=>r.logement===l.id),ms=d.menages.filter(m=>m.logement.id===l.id&&m.statut!=='Annulé');
     return `<tr><th class="lg" data-lopen="${esc(l.id)}">${esc(l.nom)}</th>`+days.map(x=>{const c=rs.filter(r=>r.start<=x&&x<r.end),m=ms.some(k=>k.date===x),ar=rs.some(r=>r.start===x);
-      return `<td class="${c.filter(r=>!r.bloc).length>1?'cx':c.length?'oc':''}${ar?' ar':''}">${m?'<i>M</i>':''}</td>`}).join('')+'</tr>'}).join('');
-  return pgHead('Conciergerie · 14 jours','Calendrier')+`<div class="calnav"><button class="tab" data-cal="-7">‹ 7 j</button><button class="tab" data-cal="0">Aujourd'hui</button><button class="tab" data-cal="7">7 j ›</button></div><div class="calwrap"><table class="cal"><tr><th class="lg"></th>${head}</tr>${rows}</table></div><p class="mute">Bande bleue : logement occupé · M : ménage · rouge : chevauchement · trait foncé : arrivée</p>`}
+      return `<td data-jour="${x}" data-jl="${esc(l.id)}" class="${c.filter(r=>!r.bloc).length>1?'cx':c.length?'oc':''}${ar?' ar':''}">${m?'<i>M</i>':''}</td>`}).join('')+'</tr>'}).join('');
+  return pgHead('Conciergerie · 14 jours','Calendrier','<button class="btn or" data-newresa="">+ Réservation</button>')+`<div class="calnav"><button class="tab" data-cal="-7">‹ 7 j</button><button class="tab" data-cal="0">Aujourd'hui</button><button class="tab" data-cal="7">7 j ›</button></div><div class="calwrap"><table class="cal"><tr><th class="lg"></th>${head}</tr>${rows}</table></div><p class="mute">Bande bleue : logement occupé · M : ménage · rouge : chevauchement · trait foncé : arrivée<br>Touchez un jour libre pour ajouter une réservation, un jour occupé pour l'ouvrir.</p>`}
 function logementsHtml(d){const p=d.plan||{logements:[]},st=((d.alertes||{}).staleSyncs||[]).map(s=>s.logement);
-  return pgHead('Conciergerie · '+p.logements.length+' logements','Logements')+(p.logements.length?'<div class="tlist">'+p.logements.map(l=>rowH(st.includes(l.id)?'late':'soon',`data-lopen="${esc(l.id)}"`,esc(l.nom),esc(l.type)+' · '+esc(l.adresse),st.includes(l.id)?'<span class="pill p-red">Synchro à vérifier</span>':'')).join('')+'</div>':'<div class="empty">Aucun logement.</div>')}
+  return pgHead('Conciergerie · '+p.logements.length+' logements','Logements','<button class="btn or" data-newlog>+ Logement</button>')+(p.logements.length?'<div class="tlist">'+p.logements.map(l=>rowH(st.includes(l.id)?'late':'soon',`data-lopen="${esc(l.id)}"`,esc(l.nom),esc(l.type)+' · '+esc(l.adresse),st.includes(l.id)?'<span class="pill p-red">Synchro à vérifier</span>':'')).join('')+'</div>':'<div class="empty">Aucun logement.</div>')}
 function openLogement(id){const l=((S.data.plan||{}).logements||[]).find(x=>x.id===id);if(!l)return;S.detail=l;S.view='detail';paintLogement()}
 function paintLogement(){
   const d=S.data,l=S.detail,p=d.plan||{resas:[]},t=d.today;
@@ -494,17 +495,119 @@ function paintLogement(){
   el.innerHTML=`<div class="bar"><button class="x" id="back" aria-label="Fermer">✕</button><h1>${esc(l.nom)}</h1></div>
   <div class="body"><div class="card static"><div class="grow"><b>${esc(l.type)}</b><span class="mute">Propriétaire ${esc(l.proprio||'—')} · ${l.ical?(l.synchro?'iCal synchronisé le '+esc(l.synchro):'iCal jamais synchronisé'):'pas de lien iCal'}${stale?' · À VÉRIFIER':''}</span></div></div>
   ${l.ical?`<label class="card static ical"><div class="grow"><b>Synchronisation iCal</b><span class="mute" id="licst">${l.icalActif!==false?'Active : les réservations sont importées automatiquement':'Désactivée : aucune réservation importée, aucune alerte de panne'}</span></div><input type="checkbox" id="lical" role="switch" ${l.icalActif!==false?'checked':''} style="width:24px;height:24px"></label>`:''}
-  <h2>Adresse</h2><input class="field" id="ladr" value="${esc(l.adresse)}" style="width:100%">
-  <h2>Consignes d'accès</h2><textarea id="lcons">${esc(l.consignes)}</textarea><button class="btn or" id="lsave" style="margin-top:8px">Enregistrer</button>
-  <h2>Réservations à venir</h2>${rs.map(r=>`<div class="card static"><div class="grow"><b>${fmtDate(r.start)} → ${fmtDate(r.end)}</b><span class="mute">${esc(r.canal)}${r.voyageur?' · '+esc(r.voyageur):''}${r.caution?' · caution : '+esc(r.caution):''}</span></div></div>`).join('')||'<p class="mute">Aucune.</p>'}
+  <button class="btn ghost" id="ledit">Modifier la fiche et les calendriers</button>
+  <h2>Adresse</h2><div class="card static"><div class="grow">${esc(l.adresse||'À compléter')}</div></div>
+  <h2>Consignes d'accès</h2><div class="card static"><div class="grow" style="white-space:pre-wrap">${esc(l.consignes||'À compléter')}</div></div>
+  <h2>Réservations à venir</h2><button class="btn or" id="lresa">+ Réservation</button>${rs.map(r=>`<div class="card" data-ropen="${esc(r.id)}" role="button" tabindex="0"><div class="grow"><b>${fmtDate(r.start)} → ${fmtDate(r.end)}</b><span class="mute">${esc(r.canal)}${r.voyageur?' · '+esc(r.voyageur):''}${r.caution?' · caution : '+esc(r.caution):''}</span></div></div>`).join('')||'<p class="mute">Aucune.</p>'}
   <h2>Ménages à venir</h2>${ms.map(m=>`<div class="card static"><div class="grow"><b>${esc(m.jour||'')} ${fmtDate(m.date)}</b><span class="mute">${esc(((d.agents||[]).find(g=>g.id===m.agent)||{}).nom||'non affecté')}</span></div>${pill(m.statut)}</div>`).join('')||'<p class="mute">Aucun.</p>'}
   <h2>Interventions ouvertes</h2>${is.map(i=>`<div class="card static"><div class="grow"><b>${esc(i.type)}${i.urgence==='Haute'?' · URGENT':''}</b><span class="mute">${esc(i.description)}</span></div>${pill(i.statut)}</div>`).join('')||'<p class="mute">Aucune.</p>'}</div>`;
   $('#back').onclick=()=>{el.remove();S.view='list';S.detail=null;render()};
   if($('#lical'))$('#lical').onchange=async e=>{const on=e.target.checked;l.icalActif=on;$('#licst').textContent=on?'Active : les réservations sont importées automatiquement':'Désactivée : aucune réservation importée, aucune alerte de panne';
     await enqueue('setIcal',{id:l.id,actif:on});toast(on?'Synchro iCal activée':'Synchro iCal désactivée'+(S.online?'':' · sera envoyé au retour du réseau'),2500)};
-  $('#lsave').onclick=async()=>{l.consignes=$('#lcons').value;l.adresse=$('#ladr').value.trim()||l.adresse;
-    await enqueue('setConsignes',{id:l.id,consignes:l.consignes,adresse:l.adresse});toast('Enregistré'+(S.online?'':' · sera envoyé au retour du réseau'),3000)}
+  $('#ledit').onclick=()=>formLogement(l);$('#lresa').onclick=()=>formResa({logement:l.id});
+  el.querySelectorAll('[data-ropen]').forEach(e=>e.onclick=()=>openResa(e.dataset.ropen))
 }
+
+/* ===== Saisie : réservations, logements, personnes (gestion) ===== */
+const SUITE=()=>S.online?'':' · sera envoyé au retour du réseau',TYPES=['Studio','T1','T2','T3','T4','Maison','Villa','Loft','Chambre','Appartement'],ROLES=['Ménage','Jardin et entretien'];
+const optH=(v,l,sel)=>`<option value="${esc(v)}" ${v===sel?'selected':''}>${esc(l)}</option>`;
+function feuille(titre,html){
+  let el=$('#sheet');if(!el){el=document.createElement('div');el.id='sheet';el.className='sheet';document.body.appendChild(el)}
+  el.innerHTML=`<div class="bar"><button class="x" id="back" aria-label="Fermer">✕</button><h1>${esc(titre)}</h1></div><div class="body">${html}</div>`;el.scrollTop=0;
+  S.view='detail';$('#back').onclick=finFeuille}
+function finFeuille(){const s=$('#sheet');if(s)s.remove();S.view='list';S.detail=null;render();if(S.pending===0)loadList(true)}
+/* Envoi immédiat, pour ce qui a besoin d'une réponse (code personnel) ou ne doit pas rester sur le téléphone (lien secret). */
+async function direct(btn,action,payload,opId){
+  btn.disabled=true;
+  try{const r=await server('api',S.token,{opId:opId||uuid(),action,payload});S.online=true;if(r.ok)return r;
+    if(r.session){await logout(true);toast('Session expirée : saisissez votre code',5000)}else toast(r.error,5000)}
+  catch(e){S.online=false;toast('Pas de réseau : rien n’est confirmé. Réessayez une fois connecté.',5000)}
+  paintNet();btn.disabled=false;return null}
+/* Deuxième appui obligatoire pour ce qui retire quelque chose. */
+function confirme(btn,texte){if(btn.dataset.ok)return true;btn.dataset.ok='1';btn.textContent=texte;return false}
+function openResa(id){const r=((S.data.plan||{}).resas||[]).find(x=>x.id===id);if(!r)return;if(r.id==='…'){toast('Réservation en cours d’envoi');return}formResa(r)}
+function formResa(r){
+  const d=S.data,p=d.plan||{resas:[],logements:[]},isNew=!r.id,lib=isNew||r.manuelle,dis=lib?'':'disabled';
+  if(!p.logements.length){toast('Ajoutez d’abord un logement');return}
+  const s=Object.assign({logement:p.logements[0].id,start:d.today,end:addDays(d.today,1),canal:'Direct',voyageur:'',caution:''},r);
+  const canaux=lib?[['Direct','Réservation directe'],['Blocage','Blocage (usage personnel, travaux)'],['Airbnb','Airbnb'],['Booking','Booking']]:[[s.canal,s.canal]];
+  feuille(isNew?'Nouvelle réservation':nomLogement(d,s.logement),`${lib?'':'<p class="mute">Réservation importée : les dates et l’annulation se gèrent sur la plateforme.</p>'}
+  <form class="tform" onsubmit="return false">
+   <label class="fld full">Logement<select class="field" id="r-log" ${isNew?'':'disabled'}>${p.logements.map(l=>optH(l.id,l.nom,s.logement)).join('')}</select></label>
+   <label class="fld">Arrivée<input class="field" id="r-a" type="date" value="${esc(s.start)}" ${dis}></label>
+   <label class="fld">Départ<input class="field" id="r-d" type="date" value="${esc(s.end)}" ${dis}></label>
+   <label class="fld full">Type<select class="field" id="r-c" ${dis}>${canaux.map(c=>optH(c[0],c[1],s.canal)).join('')}</select></label>
+   <label class="fld full" data-hote>Voyageur<input class="field" id="r-v" maxlength="120" value="${esc(s.voyageur)}" autocomplete="off"></label>
+   <label class="fld full" data-hote>Caution<select class="field" id="r-k">${[['','Pas de caution'],['À contrôler','À contrôler'],['Libérée','Libérée']].map(c=>optH(c[0],c[1],s.caution)).join('')}</select></label>
+   <div class="fld full"><div id="r-al"></div></div>
+   <div class="fld full rb"><button class="btn or" id="r-ok" type="button">${isNew?'Ajouter la réservation':'Enregistrer'}</button>${!isNew&&lib?'<button class="btn ghost" id="r-x" type="button">Annuler cette réservation</button>':''}</div>
+  </form>`);
+  const lire=()=>({logement:$('#r-log').value,arrivee:$('#r-a').value,depart:$('#r-d').value,canal:$('#r-c').value,voyageur:$('#r-v').value.trim(),caution:$('#r-k').value});
+  const maj=()=>{const v=lire(),b=v.canal==='Blocage';document.querySelectorAll('[data-hote]').forEach(e=>e.classList.toggle('hide',b));
+    const c=p.resas.filter(x=>x.id!==r.id&&x.logement===v.logement&&!x.bloc&&x.start<v.depart&&v.arrivee<x.end);
+    $('#r-al').innerHTML=lib&&c.length?`<div class="alert"><b>Dates déjà prises</b> ${esc(c.map(x=>x.canal+' du '+fmtDate(x.start)+' au '+fmtDate(x.end)).join(', '))}. Vous pouvez enregistrer, une alerte restera affichée.</div>`:''};
+  ['#r-log','#r-a','#r-d','#r-c'].forEach(q=>$(q).onchange=()=>{if(q==='#r-a'&&$('#r-a').value&&$('#r-d').value<=$('#r-a').value)$('#r-d').value=addDays($('#r-a').value,1);maj()});maj();
+  $('#r-ok').onclick=async()=>{const v=lire();
+    if(lib&&(!v.arrivee||!v.depart||v.depart<=v.arrivee)){toast('Le départ doit être après l’arrivée');return}
+    if(v.canal==='Blocage'){v.voyageur='';v.caution=''}
+    const vue={logement:v.logement,start:v.arrivee,end:v.depart,canal:v.canal,voyageur:v.voyageur,caution:v.caution};$('#r-ok').disabled=true;
+    const pl=S.data.plan,cible=pl.resas.find(x=>x.id===r.id)||r;      // la liste a pu être relue pendant la saisie
+    if(isNew){pl.resas.push(Object.assign({id:'…',manuelle:true,bloc:false},vue));await enqueue('addReservation',v)}
+    else{const av={arrivee:s.start,depart:s.end,canal:s.canal,voyageur:s.voyageur,caution:s.caution},ch={};
+      (lib?Object.keys(av):['voyageur','caution']).forEach(k=>{if(v[k]!==av[k])ch[k]=v[k]});
+      if(!Object.keys(ch).length){toast('Aucun changement',1500);finFeuille();return}
+      if(lib)Object.assign(cible,vue);else Object.assign(cible,{voyageur:v.voyageur,caution:v.caution});await enqueue('setReservation',Object.assign({id:r.id},ch))}
+    toast((isNew?'Réservation ajoutée':'Enregistré')+SUITE(),2500);finFeuille()};
+  if($('#r-x'))$('#r-x').onclick=async()=>{if(!confirme($('#r-x'),'Confirmer l’annulation'))return;
+    S.data.plan.resas=S.data.plan.resas.filter(x=>x.id!==r.id);await enqueue('cancelReservation',{id:r.id});toast('Réservation annulée'+SUITE(),2500);finFeuille()}}
+function formLogement(l){
+  const isNew=!l,op=uuid(),v=l||{nom:'',type:'',adresse:'',consignes:'',liens:[]},ty=TYPES.includes(v.type)||!v.type?TYPES:[v.type].concat(TYPES),n=(v.liens||[]).length;
+  feuille(isNew?'Nouveau logement':v.nom,`<form class="tform" onsubmit="return false">
+   <label class="fld full">Nom<input class="field" id="l-nom" maxlength="80" value="${esc(v.nom)}" placeholder="Ex. Studio Promenade"></label>
+   <label class="fld full">Type<select class="field" id="l-type">${optH('','À préciser',v.type)}${ty.map(x=>optH(x,x,v.type)).join('')}</select></label>
+   <label class="fld full">Adresse<input class="field" id="l-adr" maxlength="200" value="${esc(v.adresse)}"></label>
+   <label class="fld full">Consignes d'accès<textarea id="l-con" rows="4" maxlength="1000" placeholder="Boîte à clés, étage, code…">${esc(v.consignes)}</textarea></label>
+   <div class="fld full rb"><button class="btn or" id="l-ok" type="button">${isNew?'Ajouter le logement':'Enregistrer'}</button></div></form>
+   ${isNew?'<p class="mute">Les calendriers Airbnb et Booking s’ajoutent juste après.</p>':`<h2>Calendriers des plateformes</h2>
+   <p class="mute">${n?'Reliés : '+esc(v.liens.join(', '))+'.':'Aucun calendrier relié.'} Sur Airbnb ou Booking, copiez le lien d'exportation du calendrier, puis collez-le ici. Il est secret : l'application ne le réaffiche pas.</p>
+   <textarea id="l-ical" rows="3" placeholder="https://…" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea><div id="l-res"></div>
+   <div class="rb" style="margin-top:8px"><button class="btn or" id="l-add" type="button">Ajouter ce lien</button>${n?'<button class="btn ghost" id="l-rep" type="button">Remplacer les liens reliés</button>':''}</div>`}`);
+  $('#l-ok').onclick=async()=>{const o={nom:$('#l-nom').value.trim(),type:$('#l-type').value,adresse:$('#l-adr').value.trim(),consignes:$('#l-con').value.trim()};
+    if(!o.nom){toast('Donnez un nom au logement');return}
+    if(isNew){const r=await direct($('#l-ok'),'addLogement',o,op);if(!r)return;toast('Logement ajouté',2000);await loadList(true);
+      const c=r.data&&((S.data.plan||{}).logements||[]).find(x=>x.id===r.data.id);if(c)formLogement(c);else finFeuille();return}
+    Object.assign(((S.data.plan||{}).logements||[]).find(x=>x.id===l.id)||l,o);await enqueue('setLogement',Object.assign({id:l.id},o));toast('Enregistré'+SUITE(),2500);finFeuille()};
+  const lien=async(b,mode)=>{const t=$('#l-ical').value.trim();if(!/^https:\/\//.test(t)){toast('Collez un lien complet, qui commence par https://');return}
+    const r=await direct(b,'setLiens',{id:l.id,liens:t,mode});if(!r)return;
+    await loadList(true);const c=((S.data.plan||{}).logements||[]).find(x=>x.id===l.id);formLogement(c||l);
+    $('#l-res').innerHTML=((r.data||{}).lecture||[]).map(x=>x.statut==='ok'?`<div class="card static"><div class="grow"><b>${esc(x.canal)} : calendrier lu</b><span class="mute">${x.ajouts} réservation(s) ajoutée(s)</span></div></div>`
+      :`<div class="alert"><b>${esc(x.canal||'Calendrier')}</b> : lien enregistré, mais le calendrier n’a pas pu être lu. Vérifiez que le lien est complet.</div>`).join('');$('#l-res').scrollIntoView({block:'center'})};
+  if($('#l-add'))$('#l-add').onclick=()=>lien($('#l-add'),'ajouter');
+  if($('#l-rep'))$('#l-rep').onclick=()=>{if(confirme($('#l-rep'),'Confirmer le remplacement'))lien($('#l-rep'),'remplacer')}}
+function personnesHtml(d){const L=(d.personnes||[]).filter(x=>x.terrain||x.role==='Gestion').sort((a,b)=>b.actif-a.actif);
+  return pgHead('Conciergerie · accès','Personnes','<button class="btn or" data-newpers>+ Personne</button>')+(L.length?'<div class="tlist">'+L.map(x=>rowH(x.actif?'soon':'isdone',x.terrain?`data-popen="${esc(x.id)}" style="cursor:pointer"`:'',esc(x.nom),esc(x.role)+(x.terrain?'':' · se modifie dans le classeur Google'),x.actif?avatar(x.nom):'<span class="pill p-grey">Sans accès</span>')).join('')+'</div>':'<div class="empty">Aucune personne.</div>')}
+function montreCode(nom,code){
+  feuille('Code de '+nom,`<p>Transmettez ce code à ${esc(nom)}. Il ne sera plus affiché.</p><div class="card static"><div class="grow" style="font-size:26px;font-weight:700;letter-spacing:3px;text-align:center;user-select:all">${esc(code)}</div></div>
+  <p class="mute">Si le code est perdu, créez-en un nouveau depuis la fiche de la personne.</p><button class="btn or big" id="c-ok" type="button">C'est noté</button>`);
+  $('#c-ok').onclick=finFeuille;$('#back').onclick=finFeuille}
+function formPersonne(x){
+  const isNew=!x,op=uuid();
+  feuille(isNew?'Nouvelle personne':x.nom,`<form class="tform" onsubmit="return false"><label class="fld full">Nom<input class="field" id="p-nom" maxlength="80" value="${esc(isNew?'':x.nom)}" autocomplete="off"></label>
+   <label class="fld full">Rôle<select class="field" id="p-role" ${isNew?'':'disabled'}>${ROLES.map(q=>optH(q,q,isNew?'Ménage':x.role)).join('')}</select></label>
+   <div class="fld full rb"><button class="btn or" id="p-ok" type="button">${isNew?'Ajouter et créer son code':'Enregistrer le nom'}</button></div></form>
+   ${isNew?'<p class="mute">La personne ne verra que le travail que vous lui affectez, jamais le nom des voyageurs.</p>':`<h2>Accès</h2><p class="mute">${x.actif?'Son code est actif.':'Cette personne n’a plus accès à l’application.'}</p><div class="rb"><button class="btn ghost" id="p-code" type="button">${x.actif?'Créer un nouveau code':'Redonner un accès'}</button>${x.actif?'<button class="btn ghost" id="p-x" type="button">Retirer l’accès</button>':''}</div>`}`);
+  $('#p-ok').onclick=async()=>{const nom=$('#p-nom').value.trim();if(!nom){toast('Donnez un nom');return}
+    if(!isNew){x.nom=nom;await enqueue('setPersonne',{id:x.id,nom});toast('Enregistré'+SUITE(),2500);finFeuille();return}
+    const r=await direct($('#p-ok'),'addPersonne',{nom,role:$('#p-role').value},op);if(!r)return;
+    if(r.data)montreCode(nom,r.data.code);else{toast('Personne déjà ajoutée : créez-lui un nouveau code depuis sa fiche',5000);finFeuille()}};
+  if($('#p-code'))$('#p-code').onclick=async()=>{const b=$('#p-code');if(x.actif&&!confirme(b,'Confirmer : l’ancien code cessera de marcher'))return;const r=await direct(b,'newCode',{id:x.id});if(r&&r.data)montreCode(x.nom,r.data.code)};
+  if($('#p-x'))$('#p-x').onclick=async()=>{const b=$('#p-x');if(!confirme(b,'Confirmer le retrait'))return;const r=await direct(b,'revokePersonne',{id:x.id});if(!r)return;
+    const n=(r.data||{}).aReaffecter;toast('Accès retiré'+(n?' · '+n+' travail(s) à réaffecter':''),4000);finFeuille()}}
+function bindSaisie(){const q=(s,f)=>document.querySelectorAll('main '+s).forEach(e=>e.onclick=()=>f(e));
+  q('[data-newresa]',()=>formResa({}));q('[data-newlog]',()=>formLogement(null));q('[data-newpers]',()=>formPersonne(null));
+  q('[data-popen]',e=>{const x=(S.data.personnes||[]).find(y=>y.id===e.dataset.popen);if(x)formPersonne(x)});
+  q('[data-jour]',e=>{const j=e.dataset.jour,l=e.dataset.jl,c=S.data.plan.resas.filter(r=>r.logement===l&&r.start<=j&&j<r.end);
+    if(c.length>1)openLogement(l);else if(c.length)openResa(c[0].id);else formResa({logement:l,start:j,end:addDays(j,1)})})}
 
 /* ===== Intervenant (Jardin et entretien) : ses interventions ===== */
 function jardinList(){

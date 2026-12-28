@@ -293,6 +293,16 @@ function syncLink_(id, link, links) {
 }
 
 // ---------- Saisie manuelle (réservations directes, blocages propriétaire) ----------
+var CAUTIONS = ['', 'À contrôler', 'Libérée'];
+/** Vraie date « AAAA-MM-JJ » : le 31 février est refusé. */
+function isDay_(s) { return /^\d{4}-\d{2}-\d{2}$/.test(String(s)) && day_(dateOf_(String(s))) === s; }
+function checkStay_(arrivee, depart) {
+  if (!isDay_(arrivee) || !isDay_(depart)) throw new Error('Date invalide');
+  if (arrivee >= depart) throw new Error('Le départ doit être après l\'arrivée');
+  if (dateOf_(depart) - dateOf_(arrivee) > 366 * 86400000) throw new Error('Séjour de plus d\'un an : vérifiez les dates');
+}
+function checkCaution_(c) { if (CAUTIONS.indexOf(c) < 0) throw new Error('Caution inconnue'); return c; }
+function conflictOf_(id) { return alerts().overlaps.filter(function (pr) { return pr.indexOf(id) > -1; })[0] || null; }
 /**
  * p = { logement:'L-001', arrivee:'2026-11-12', depart:'2026-11-16', canal:'Direct'|'Blocage'|..., voyageur:'', caution:'À contrôler'|'Libérée'|'' }
  * Un chevauchement n'empêche pas la saisie (la réalité prime) : il est signalé dans le retour et par l'alerte du classeur.
@@ -302,29 +312,49 @@ function addManualReservation(personId, p) {
   var logs = table_('Logements').rows;
   if (!logs.some(function (l) { return l['ID'] === p.logement; })) throw new Error('Logement inconnu : ' + p.logement);
   if (CANAUX.indexOf(p.canal) < 0) throw new Error('Canal invalide : ' + p.canal);
-  if (!p.arrivee || !p.depart || p.arrivee >= p.depart) throw new Error('Le départ doit être après l\'arrivée');
+  checkStay_(p.arrivee, p.depart);
+  var bloc = p.canal === 'Blocage', caution = checkCaution_(p.caution || '');
   var t = table_('Reservations');
   var id = nextId_(t, 'R', 3);
   var row = appendRow_(t, { 'ID': id, 'ID logement': p.logement, 'Arrivée': dateOf_(p.arrivee), 'Départ': dateOf_(p.depart), 'Canal': p.canal,
-    'Voyageur (saisi à la main)': p.canal === 'Blocage' ? '' : (p.voyageur || ''), 'Caution (statut)': p.canal === 'Blocage' ? '' : (p.caution || ''),
+    'Voyageur (saisi à la main)': bloc ? '' : safe_(p.voyageur, 120), 'Caution (statut)': bloc ? '' : caution,
     'Source': 'Manuelle', 'UID iCal': '', 'Statut': 'Active' });
   reservationFormulas_(t, row);
   completeMenages_(p.logement, personId);
   journal_(personId, 'reservation_creee', 'Reservations', id, p.canal + ' ' + p.arrivee + ' → ' + p.depart);
-  var conflicts = alerts().overlaps.filter(function (pr) { return pr.indexOf(id) > -1; });
-  return { id: id, chevauchement: conflicts.length ? conflicts[0] : null };
+  return { id: id, chevauchement: conflictOf_(id) };
 }
-
-/** Changer les dates d'une réservation manuelle ; le ménage suit (sa date est lue dans la réservation). */
-function updateManualReservationDates(personId, resId, arrivee, depart) {
+/** Seuls les champs fournis changent. Une réservation importée garde ses dates : elles viennent de la plateforme. */
+function updateReservation(personId, p) {
   requireRole_(personId, ['Gestion']);
-  var t = table_('Reservations');
-  var r = t.rows.filter(function (x) { return x['ID'] === resId; })[0];
-  if (!r) throw new Error('Réservation inconnue');
-  if (r['Source'] !== 'Manuelle') throw new Error('Une réservation iCal se modifie dans la plateforme d\'origine');
-  if (arrivee >= depart) throw new Error('Le départ doit être après l\'arrivée');
-  setCell_(t, r.__row, 'Arrivée', dateOf_(arrivee)); setCell_(t, r.__row, 'Départ', dateOf_(depart));
-  journal_(personId, 'reservation_modifiee', 'Reservations', resId, arrivee + ' → ' + depart);
+  var x = rowById_('Reservations', p.id, 'Réservation'), r = x.r, has = function (k) { return p[k] !== undefined && p[k] !== null; };
+  if (r['Statut'] !== 'Active') throw new Error('Cette réservation est annulée');
+  if (r['Source'] !== 'Manuelle' && (has('arrivee') || has('depart') || has('canal'))) throw new Error('Une réservation importée se modifie sur la plateforme d\'origine');
+  var a0 = day_(r['Arrivée']), d0 = day_(r['Départ']), a = has('arrivee') ? p.arrivee : a0, d = has('depart') ? p.depart : d0, canal = has('canal') ? p.canal : r['Canal'];
+  if (a !== a0 || d !== d0) checkStay_(a, d);
+  if (CANAUX.indexOf(canal) < 0) throw new Error('Canal invalide : ' + canal);
+  var bloc = canal === 'Blocage', o = {};
+  if (a !== a0) o['Arrivée'] = dateOf_(a);
+  if (d !== d0) o['Départ'] = dateOf_(d);
+  if (canal !== r['Canal']) o['Canal'] = canal;
+  if (has('voyageur')) o['Voyageur (saisi à la main)'] = safe_(p.voyageur, 120);
+  if (has('caution')) o['Caution (statut)'] = checkCaution_(p.caution);
+  if (bloc) { o['Voyageur (saisi à la main)'] = ''; o['Caution (statut)'] = ''; }
+  Object.keys(o).forEach(function (k) { setCell_(x.t, r.__row, k, o[k]); });
+  if (o['Canal']) { if (bloc) cancelMenage_(p.id, personId); else if (r['Canal'] === 'Blocage') reviveMenage_(p.id, personId); }
+  completeMenages_(r['ID logement'], personId);
+  journal_(personId, 'reservation_modifiee', 'Reservations', p.id, canal + ' ' + a + ' → ' + d);
+  return { id: p.id, chevauchement: conflictOf_(p.id) };
+}
+function cancelReservation(personId, resId) {
+  requireRole_(personId, ['Gestion']);
+  var x = rowById_('Reservations', resId, 'Réservation');
+  if (x.r['Source'] !== 'Manuelle') throw new Error('Une réservation importée s\'annule sur la plateforme d\'origine');
+  if (x.r['Statut'] !== 'Active') return { id: resId };
+  setCell_(x.t, x.r.__row, 'Statut', 'Annulée'); cancelMenage_(resId, personId);
+  completeMenages_(x.r['ID logement'], personId);
+  journal_(personId, 'reservation_annulee', 'Reservations', resId, 'annulée à la main');
+  return { id: resId };
 }
 
 // ---------- Alertes (consommées par Ma journée, le calendrier et la fiche logement) ----------
