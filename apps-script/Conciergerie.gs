@@ -69,21 +69,49 @@ function requireRole_(personId, roles) {
 }
 
 // ---------- Formules des lignes ajoutées ----------
+// Les plages vont jusqu'au bas de l'onglet : aucune limite de nombre de réservations.
 function reservationFormulas_(t, row) {
   var L = function (h) { return colLetter_(t, h); };
-  var B = L('ID logement'), C = L('Arrivée'), D = L('Départ'), S = L('Statut');
-  var f = '=IF(' + S + row + '<>"Active",0,COUNTIFS($' + B + '$2:$' + B + '$200,' + B + row + ',$' + S + '$2:$' + S + '$200,"Active",$' + C + '$2:$' + C + '$200,"<"&' + D + row + ',$' + D + '$2:$' + D + '$200,">"&' + C + row + ')-1)';
-  t.sh.getRange(row, t.h.indexOf('Chevauchements') + 1).setFormula(f);
+  var B = L('ID logement'), C = L('Arrivée'), D = L('Départ'), S = L('Statut'), K = L('Canal'), O = L('Source');
+  var col = function (x) { return '$' + x + '$2:$' + x; };
+  var base = col(B) + ',' + B + row + ',' + col(S) + ',"Active",' + col(C) + ',"<"&' + D + row + ',' + col(D) + ',">"&' + C + row;
+  t.sh.getRange(row, t.h.indexOf('Chevauchements') + 1).setFormula('=IF(OR(' + S + row + '<>"Active",AND(' + K + row + '="Blocage",' + O + row + '="iCal")),0,COUNTIFS(' + base +
+    ')-COUNTIFS(' + base + ',' + col(K) + ',"Blocage",' + col(O) + ',"iCal")-1)');
   t.sh.getRange(row, t.h.indexOf('Alerte') + 1).setFormula('=IF(' + L('Chevauchements') + row + '>0,"CHEVAUCHEMENT","")');
 }
 function menageFormulas_(t, row) {
-  var L = function (h) { return colLetter_(t, h); };
+  var L = function (h) { return colLetter_(t, h); }, r = table_('Reservations'), D = colLetter_(r, 'Départ'), A = colLetter_(r, 'ID');
   t.sh.getRange(row, t.h.indexOf('Date (suit la réservation)') + 1).setFormula(
-    '=INDEX(Reservations!$D$2:$D$200,MATCH(' + L('ID réservation') + row + ',Reservations!$A$2:$A$200,0))');
+    '=INDEX(Reservations!$' + D + '$2:$' + D + ',MATCH(' + L('ID réservation') + row + ',Reservations!$' + A + '$2:$' + A + ',0))');
   t.sh.getRange(row, t.h.indexOf('Jour (déduit)') + 1).setFormula(
     '=CHOOSE(WEEKDAY(' + L('Date (suit la réservation)') + row + ',2),"lundi","mardi","mercredi","jeudi","vendredi","samedi","dimanche")');
   t.sh.getRange(row, t.h.indexOf('Alerte') + 1).setFormula(
     '=IF(' + L('Statut') + row + '="À affecter","MÉNAGE NON AFFECTÉ","")');
+}
+/** À lancer une fois après la mise à jour : remplace les anciennes formules, limitées à 200 lignes. */
+function repairFormulas() {
+  var r = table_('Reservations'), m = table_('Menages');
+  r.rows.forEach(function (x) { reservationFormulas_(r, x.__row); });
+  m.rows.forEach(function (x) { menageFormulas_(m, x.__row); });
+  return { reservations: r.rows.length, menages: m.rows.length };
+}
+
+// ---------- Lecture des réservations et des ménages ----------
+function resaView_(r) {
+  var ical = r['Source'] === 'iCal';
+  return { id: r['ID'], logement: r['ID logement'], start: day_(r['Arrivée']), end: day_(r['Départ']), status: r['Statut'], canal: r['Canal'],
+    flux: ical ? String(r['Flux iCal'] || r['Canal'] || 'iCal') : '', icalBloc: ical && r['Canal'] === 'Blocage' };
+}
+var JOURS_ = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+/** Ménages avec leur date lue directement dans la réservation : le résultat ne dépend plus des formules du classeur. */
+function menages_() {
+  var t = table_('Menages'), dep = {};
+  table_('Reservations').rows.forEach(function (r) { dep[r['ID']] = day_(r['Départ']); });
+  t.rows.forEach(function (m) {
+    m.date = dep[m['ID réservation']] || day_(m['Date (suit la réservation)']);
+    m.jour = /^\d{4}-\d{2}-\d{2}$/.test(m.date) ? JOURS_[dateOf_(m.date).getDay()] : '';
+  });
+  return t;
 }
 
 /** Un ménage est créé pour chaque départ (hors blocage). Un seul par réservation. */
@@ -96,6 +124,21 @@ function ensureMenage_(resId, logId, personId) {
   journal_(personId, 'menage_cree', 'Menages', id, 'départ ' + resId);
   return id;
 }
+/**
+ * Un seul ménage par séjour : quand la même réservation arrive par deux calendriers (mêmes dates), un ménage suffit.
+ * Un ménage annulé à la main n'est pas recréé, car la réservation garde sa ligne de ménage.
+ */
+function completeMenages_(logId, personId) {
+  var today = today_(), avec = {}, groupes = {};
+  table_('Menages').rows.forEach(function (m) { avec[m['ID réservation']] = true; });
+  table_('Reservations').rows.map(resaView_).forEach(function (r) {
+    if (r.logement !== logId || r.status !== 'Active' || r.canal === 'Blocage' || r.end < today) return;
+    var k = r.start + '|' + r.end; (groupes[k] = groupes[k] || []).push(r.id);
+  });
+  Object.keys(groupes).forEach(function (k) {
+    if (!groupes[k].some(function (id) { return avec[id]; })) ensureMenage_(groupes[k][0], logId, personId);
+  });
+}
 function cancelMenage_(resId, personId) {
   var t = table_('Menages');
   t.rows.forEach(function (m) {
@@ -105,19 +148,30 @@ function cancelMenage_(resId, personId) {
     }
   });
 }
-function reviveMenage_(resId, logId, personId) {
-  var t = table_('Menages');
-  var m = t.rows.filter(function (x) { return x['ID réservation'] === resId; })[0];
-  if (m && m['Statut'] === 'Annulé') { setCell_(t, m.__row, 'Statut', 'À affecter'); journal_(personId, 'menage_rouvert', 'Menages', m['ID'], 'réservation ' + resId + ' réactivée'); }
-  else if (!m) ensureMenage_(resId, logId, personId);
+function reviveMenage_(resId, personId) {
+  table_('Menages').rows.forEach(function (m) {
+    if (m['ID réservation'] !== resId || m['Statut'] !== 'Annulé') return;
+    var t = table_('Menages');
+    setCell_(t, m.__row, 'Statut', m['ID agent'] ? 'Affecté' : 'À affecter');
+    journal_(personId, 'menage_rouvert', 'Menages', m['ID'], 'réservation ' + resId + ' réactivée');
+  });
 }
 
 // ---------- Import iCal ----------
+var DELAI_VIDE_H = 24;   // un calendrier soudain vide n'annule les réservations qu'après ce délai
+
 function syncAll() {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) return [{ statut: 'occupé' }];
   try {
-    var report = table_('Logements').rows.map(syncLogement_);
+    var report = [];
+    table_('Logements').rows.forEach(function (log) {
+      try { report = report.concat(syncLogement_(log)); }
+      catch (e) {      // un logement en erreur ne prive pas les suivants de leur synchro
+        journal_(SYSTEM, 'sync_echec', 'Logements', log['ID'], String(e));
+        report.push({ logement: log['ID'], statut: 'échec : ' + e });
+      }
+    });
     SpreadsheetApp.flush();
     return report;
   } finally { lock.releaseLock(); }
@@ -126,35 +180,96 @@ function syncAll() {
 /** Un lien iCal est actif sauf si la colonne « Synchro iCal active » vaut « Non ». */
 function icalOff_(log) { return String(log['Synchro iCal active'] == null ? '' : log['Synchro iCal active']).trim().toLowerCase() === 'non'; }
 
+/** Liens du logement. La clé identifie un lien sans recopier son adresse, qui est secrète. */
+function links_(log) {
+  return splitLinks_(log['Lien iCal']).map(function (url) {
+    var h = hex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, url, Utilities.Charset.UTF_8)).substring(0, 10);
+    return { url: url, canal: channelOf_(url, ''), key: log['ID'] + ':' + h };
+  });
+}
+
+/** Onglet technique « FluxIcal » : état de lecture de chaque lien. Créé à la première synchro. */
+var FLUX_ENTETES = ['Clé', 'ID logement', 'Canal', 'Dernière lecture', 'Vide depuis', 'Dernière erreur'];
+function fluxTable_(create) {
+  var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName('FluxIcal');
+  if (!sh) {
+    if (!create) return { h: FLUX_ENTETES, rows: [] };
+    sh = ss.insertSheet('FluxIcal'); sh.appendRow(FLUX_ENTETES); sh.setFrozenRows(1);
+  }
+  return table_('FluxIcal');
+}
+function saveFlux_(link, logId, fields) {
+  var t = fluxTable_(true), r = t.rows.filter(function (x) { return x['Clé'] === link.key; })[0];
+  if (!r) { appendRow_(t, { 'Clé': link.key, 'ID logement': logId, 'Canal': link.canal }); t = fluxTable_(true); r = t.rows.filter(function (x) { return x['Clé'] === link.key; })[0]; }
+  Object.keys(fields).forEach(function (k) { setCell_(t, r.__row, k, fields[k]); });
+}
+/** Ajoute une colonne en fin d'onglet si elle manque. */
+function ensureColumn_(t, header) {
+  if (t.h.indexOf(header) < 0) { t.sh.getRange(1, t.h.length + 1).setValue(header); t.h.push(header); }
+  return t;
+}
+
 function syncLogement_(log) {
-  var id = log['ID'], url = String(log['Lien iCal'] || '');
-  if (icalOff_(log)) return { logement: id, statut: 'ignoré (iCal désactivé)' };
-  if (!/^https?:\/\//.test(url) || url.indexOf('exemple.invalid') > -1) return { logement: id, statut: 'ignoré (pas de lien iCal)' };
+  var id = log['ID'], links = links_(log);
+  if (icalOff_(log)) return [{ logement: id, statut: 'ignoré (iCal désactivé)' }];
+  var valides = links.filter(function (l) { return /^https?:\/\//.test(l.url) && l.url.indexOf('exemple.invalid') < 0; });
+  if (!valides.length) return [{ logement: id, statut: 'ignoré (pas de lien iCal)' }];
+  var report = valides.map(function (l) { return syncLink_(id, l, links); });
+  completeMenages_(id, SYSTEM);
+  if (report.every(function (r) { return r.statut === 'ok'; })) setCell_(table_('Logements'), log.__row, 'Dernière synchro iCal', new Date());
+  return report;
+}
+
+/** Réservations déjà connues qui relèvent de ce lien : les siennes, plus celles qu'aucun lien actuel ne réclame (import ancien, lien remplacé). */
+function ownRows_(rows, id, link, links, events) {
+  var keys = links.map(function (l) { return l.key; }), uids = {};
+  events.forEach(function (e) { uids[e.uid] = true; });
+  return rows.filter(function (r) {
+    if (r['ID logement'] !== id || r['Source'] !== 'iCal') return false;
+    var k = String(r['Flux iCal'] || '');
+    if (k === link.key) return true;
+    if (keys.indexOf(k) > -1) return false;
+    return !!uids[r['UID iCal']] || links.length === 1 || r['Canal'] === link.canal;
+  });
+}
+
+function syncLink_(id, link, links) {
   var text;
   try {
-    var resp = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true });
+    var resp = UrlFetchApp.fetch(link.url, { muteHttpExceptions: true, followRedirects: true });
     text = resp.getContentText();
-    if (resp.getResponseCode() !== 200 || text.indexOf('BEGIN:VCALENDAR') < 0) throw new Error('HTTP ' + resp.getResponseCode());
+    if (resp.getResponseCode() !== 200) throw new Error('HTTP ' + resp.getResponseCode());
+    if (!isCompleteIcal_(text)) throw new Error('calendrier illisible ou incomplet');
   } catch (e) {
-    // La synchro n'est PAS horodatée : l'alerte « synchro en panne depuis X heures » finit par se déclencher.
-    journal_(SYSTEM, 'sync_echec', 'Logements', id, String(e));
-    return { logement: id, statut: 'échec : ' + e };
+    // La lecture n'est PAS horodatée : l'alerte « synchro en panne depuis X heures » finit par se déclencher.
+    var msg = String(e).split(link.url).join('(lien)').substring(0, 200);      // l'adresse du calendrier reste secrète
+    saveFlux_(link, id, { 'Dernière erreur': msg });
+    journal_(SYSTEM, 'sync_echec', 'Logements', id, link.canal + ' : ' + msg);
+    return { logement: id, canal: link.canal, statut: 'échec : ' + msg };
   }
-  var events = parseIcal_(text), today = today_();
-  var tr = table_('Reservations');
-  var existing = tr.rows.filter(function (r) { return r['ID logement'] === id && r['Source'] === 'iCal'; })
-    .map(function (r) { return { id: r['ID'], uid: r['UID iCal'], start: day_(r['Arrivée']), end: day_(r['Départ']), status: r['Statut'], row: r.__row }; });
-  var d = diffEvents_(existing, events, today);
-  var byUid = {}; existing.forEach(function (r) { byUid[r.uid] = r; });
-  var rowsAll = tr; var n = { add: 0, update: 0, cancel: 0, reactivate: 0 };
+  var events = parseIcal_(text), today = today_(), now = new Date();
+  var tr = ensureColumn_(table_('Reservations'), 'Flux iCal');
+  var existing = ownRows_(tr.rows, id, link, links, events)
+    .map(function (r) { return { id: r['ID'], uid: r['UID iCal'], start: day_(r['Arrivée']), end: day_(r['Départ']), status: r['Statut'], row: r.__row, flux: r['Flux iCal'] }; });
+  var d = diffEvents_(existing, events, today), n = { add: 0, update: 0, cancel: 0, reactivate: 0 };
 
+  // Calendrier soudain vide : souvent une erreur de la plateforme. On attend 24 h avant de croire à l'annulation de tout.
+  if (!events.length && d.cancel.length) {
+    var f = fluxTable_(true).rows.filter(function (x) { return x['Clé'] === link.key; })[0], depuis = f && f['Vide depuis'];
+    if (!depuis || hoursSince_(new Date(depuis).getTime(), now.getTime()) < DELAI_VIDE_H) {
+      saveFlux_(link, id, { 'Dernière lecture': now, 'Vide depuis': depuis || now, 'Dernière erreur': '' });
+      if (!depuis) journal_(SYSTEM, 'sync_calendrier_vide', 'Logements', id, link.canal + ' : ' + d.cancel.length + ' réservation(s) conservée(s) pendant ' + DELAI_VIDE_H + ' h');
+      return { logement: id, canal: link.canal, statut: 'calendrier vide, annulations en attente' };
+    }
+  }
+
+  var byUid = {}; existing.forEach(function (r) { byUid[r.uid] = r; if (r.flux !== link.key) setCell_(tr, r.row, 'Flux iCal', link.key); });
   d.add.forEach(function (e) {
-    rowsAll = table_('Reservations');                      // recharge pour obtenir le bon prochain identifiant
-    var rid = nextId_(rowsAll, 'R', 3), canal = channelOf_(url, e.summary);
-    var row = appendRow_(rowsAll, { 'ID': rid, 'ID logement': id, 'Arrivée': dateOf_(e.start), 'Départ': dateOf_(e.end), 'Canal': canal,
-      'Voyageur (saisi à la main)': '', 'Caution (statut)': '', 'Source': 'iCal', 'UID iCal': e.uid, 'Statut': 'Active' });
-    reservationFormulas_(rowsAll, row);
-    if (canal !== 'Blocage') ensureMenage_(rid, id, SYSTEM);
+    var t = table_('Reservations');                      // recharge pour obtenir le bon prochain identifiant
+    var rid = nextId_(t, 'R', 3), canal = channelOf_(link.url, e.summary);
+    var row = appendRow_(t, { 'ID': rid, 'ID logement': id, 'Arrivée': dateOf_(e.start), 'Départ': dateOf_(e.end), 'Canal': canal,
+      'Voyageur (saisi à la main)': '', 'Caution (statut)': '', 'Source': 'iCal', 'UID iCal': e.uid, 'Statut': 'Active', 'Flux iCal': link.key });
+    reservationFormulas_(t, row);
     journal_(SYSTEM, 'reservation_importee', 'Reservations', rid, canal + ' ' + e.start + ' → ' + e.end);
     n.add++;
   });
@@ -170,13 +285,11 @@ function syncLogement_(log) {
   });
   d.reactivate.forEach(function (e) {
     var r = byUid[e.uid];
-    setCell_(tr, r.row, 'Statut', 'Active'); reviveMenage_(r.id, id, SYSTEM);
+    setCell_(tr, r.row, 'Statut', 'Active'); reviveMenage_(r.id, SYSTEM);
     journal_(SYSTEM, 'reservation_reactivee', 'Reservations', r.id, 'de retour dans le flux iCal'); n.reactivate++;
   });
-
-  var tl = table_('Logements');
-  setCell_(tl, log.__row, 'Dernière synchro iCal', new Date());
-  return { logement: id, statut: 'ok', ajouts: n.add, modifiees: n.update, annulees: n.cancel, reactivees: n.reactivate };
+  saveFlux_(link, id, { 'Dernière lecture': now, 'Vide depuis': '', 'Dernière erreur': '' });
+  return { logement: id, canal: link.canal, statut: 'ok', ajouts: n.add, modifiees: n.update, annulees: n.cancel, reactivees: n.reactivate };
 }
 
 // ---------- Saisie manuelle (réservations directes, blocages propriétaire) ----------
@@ -196,7 +309,7 @@ function addManualReservation(personId, p) {
     'Voyageur (saisi à la main)': p.canal === 'Blocage' ? '' : (p.voyageur || ''), 'Caution (statut)': p.canal === 'Blocage' ? '' : (p.caution || ''),
     'Source': 'Manuelle', 'UID iCal': '', 'Statut': 'Active' });
   reservationFormulas_(t, row);
-  if (p.canal !== 'Blocage') ensureMenage_(id, p.logement, personId);
+  completeMenages_(p.logement, personId);
   journal_(personId, 'reservation_creee', 'Reservations', id, p.canal + ' ' + p.arrivee + ' → ' + p.depart);
   var conflicts = alerts().overlaps.filter(function (pr) { return pr.indexOf(id) > -1; });
   return { id: id, chevauchement: conflicts.length ? conflicts[0] : null };
@@ -216,21 +329,28 @@ function updateManualReservationDates(personId, resId, arrivee, depart) {
 
 // ---------- Alertes (consommées par Ma journée, le calendrier et la fiche logement) ----------
 function alerts() {
-  var res = table_('Reservations').rows.map(function (r) {
-    return { id: r['ID'], logement: r['ID logement'], start: day_(r['Arrivée']), end: day_(r['Départ']), status: r['Statut'] };
-  });
+  var today = today_(), now = Date.now();
+  var res = table_('Reservations').rows.map(resaView_).filter(function (r) { return r.end >= today; });     // un conflit passé n'appelle plus d'action
   var seuil = Number(SpreadsheetApp.getActive().getSheetByName('Parametres').getRange('B4').getValue()) || 12;
-  var now = Date.now();
-  var stale = table_('Logements').rows.filter(function (l) { return l['Lien iCal'] && !icalOff_(l) && l['Dernière synchro iCal']; }).map(function (l) {
-    return { logement: l['ID'], heures: Math.round(hoursSince_(new Date(l['Dernière synchro iCal']).getTime(), now) * 10) / 10 };
-  }).filter(function (x) { return x.heures > seuil; });
-  var unassigned = table_('Menages').rows.filter(function (m) { return m['Statut'] === 'À affecter'; }).map(function (m) { return m['ID']; });
-  return { overlaps: findOverlaps_(res), staleSyncs: stale, unassignedMenages: unassigned };
+  var flux = {}; fluxTable_(false).rows.forEach(function (f) { flux[f['Clé']] = f; });
+  var stale = [];
+  table_('Logements').rows.forEach(function (l) {
+    if (icalOff_(l)) return;
+    var links = links_(l);
+    links.forEach(function (k) {
+      var f = flux[k.key] || {}, lu = f['Dernière lecture'] || (!flux[k.key] && links.length === 1 ? l['Dernière synchro iCal'] : '');
+      var h = lu ? Math.round(hoursSince_(new Date(lu).getTime(), now) * 10) / 10 : null;
+      var etat = h === null ? 'jamais' : h > seuil ? 'panne' : f['Vide depuis'] ? 'vide' : '';
+      if (etat) stale.push({ logement: l['ID'], canal: k.canal, heures: h, etat: etat });
+    });
+  });
+  var unassigned = menages_().rows.filter(function (m) { return m['Statut'] === 'À affecter' && !(m.date < today); }).map(function (m) { return m['ID']; });
+  return { overlaps: findOverlaps_(res), doublons: findPairs_(res, 'doublon'), staleSyncs: stale, unassignedMenages: unassigned };
 }
 function showAlerts() {
   var a = alerts();
   SpreadsheetApp.getUi().alert('Chevauchements : ' + (a.overlaps.map(function (p) { return p.join(' / '); }).join(', ') || 'aucun') +
-    '\nSynchros en panne : ' + (a.staleSyncs.map(function (s) { return s.logement + ' (' + s.heures + ' h)'; }).join(', ') || 'aucune') +
+    '\nSynchros en panne : ' + (a.staleSyncs.map(function (s) { return s.logement + ' ' + s.canal + ' (' + (s.etat === 'jamais' ? 'jamais lu' : s.etat === 'vide' ? 'calendrier vide' : s.heures + ' h') + ')'; }).join(', ') || 'aucune') +
     '\nMénages non affectés : ' + (a.unassignedMenages.join(', ') || 'aucun'));
 }
 
@@ -240,6 +360,7 @@ function onOpen() {
     .addItem('Synchroniser les iCal maintenant', 'syncAll')
     .addItem('Installer la synchro automatique (toutes les heures)', 'installTrigger')
     .addItem('Afficher les alertes', 'showAlerts')
+    .addItem('Réparer les formules (après une mise à jour)', 'repairFormulas')
     .addSeparator()
     .addItem('Générer un code personnel', 'menuGenerateCode')
     .addItem('Révoquer un code', 'menuRevokeCode').addToUi();

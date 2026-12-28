@@ -70,17 +70,38 @@ function diffEvents_(existing, events, today) {
   return out;
 }
 
-/** Deux réservations actives du même logement se chevauchent si l'une arrive avant le départ de l'autre (départ = arrivée suivante : pas de conflit). */
-function findOverlaps_(reservations) {
-  var pairs = [];
-  var act = reservations.filter(function (r) { return r.status === 'Active'; });
-  for (var i = 0; i < act.length; i++)
-    for (var j = i + 1; j < act.length; j++) {
-      var a = act[i], b = act[j];
-      if (a.logement === b.logement && a.start < b.end && b.start < a.end) pairs.push([a.id, b.id]);
-    }
+/** Plusieurs liens dans la même cellule : séparés par un retour à la ligne, un espace, une virgule ou un point-virgule. */
+function splitLinks_(cell) {
+  var seen = {};
+  return String(cell || '').split(/[\s;,]+/).filter(function (u) { return u && !seen[u] && (seen[u] = true); });
+}
+
+/** Un flux complet commence et se termine correctement ; un flux coupé en route ne doit rien annuler. */
+function isCompleteIcal_(text) { return /BEGIN:VCALENDAR/.test(text) && /END:VCALENDAR\s*$/.test(text); }
+
+/**
+ * Compare deux réservations { logement, start, end, status, flux, icalBloc }. flux = calendrier d'origine ('' si saisie manuelle).
+ * - 'chevauchement' : conflit réel ;
+ * - 'doublon' : mêmes dates exactes venues de deux sources. Souvent la même réservation recopiée d'une plateforme à l'autre, à vérifier ;
+ * - null : pas de conflit. Un blocage iCal en face d'une réservation est normal : l'autre plateforme a bien fermé ses dates.
+ */
+function pairKind_(a, b) {
+  if (a.logement !== b.logement || a.status !== 'Active' || b.status !== 'Active') return null;
+  if (!(a.start < b.end && b.start < a.end)) return null;
+  if (a.icalBloc || b.icalBloc) return null;
+  if (a.start === b.start && a.end === b.end && (a.flux || '') !== (b.flux || '')) return 'doublon';
+  return 'chevauchement';
+}
+function findPairs_(reservations, kind) {
+  var pairs = [], groups = {};
+  reservations.forEach(function (r) { if (r.status === 'Active') (groups[r.logement] = groups[r.logement] || []).push(r); });
+  Object.keys(groups).forEach(function (k) {
+    var g = groups[k];
+    for (var i = 0; i < g.length; i++) for (var j = i + 1; j < g.length; j++) if (pairKind_(g[i], g[j]) === kind) pairs.push([g[i].id, g[j].id]);
+  });
   return pairs;
 }
+function findOverlaps_(reservations) { return findPairs_(reservations, 'chevauchement'); }
 
 function hoursSince_(lastSyncMs, nowMs) { return (nowMs - lastSyncMs) / 3600000; }
 
@@ -88,4 +109,4 @@ function hex_(bytes) {
   return bytes.map(function (b) { var v = (b < 0 ? b + 256 : b).toString(16); return v.length < 2 ? '0' + v : v; }).join('');
 }
 
-if (typeof module !== 'undefined') module.exports = { parseIcal_: parseIcal_, channelOf_: channelOf_, diffEvents_: diffEvents_, findOverlaps_: findOverlaps_, hoursSince_: hoursSince_, hex_: hex_ };
+if (typeof module !== 'undefined') module.exports = { parseIcal_: parseIcal_, channelOf_: channelOf_, diffEvents_: diffEvents_, findOverlaps_: findOverlaps_, findPairs_: findPairs_, splitLinks_: splitLinks_, isCompleteIcal_: isCompleteIcal_, hoursSince_: hoursSince_, hex_: hex_ };

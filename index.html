@@ -241,9 +241,8 @@ function gestionList(){
   const d=S.data;if(!d)return '<main><p class="mute">Chargement…</p></main>';
   let inner='';
   if(S.tab==='Ma journée')inner=journeeHtml(d);else if(S.tab==='Calendrier')inner=calendrierHtml(d);else if(S.tab==='Logements')inner=logementsHtml(d);else if(S.tab==='Interventions')inner=interventionsHtml(d);else if(S.tab==='Tâches')inner=tachesHtml(d);else if(S.tab==='Alertes'){const a=d.alertes||{};
-    const h=(a.overlaps||[]).map(p=>`<div class="alert"><b>Chevauchement</b> ${esc(p.join(' / '))}</div>`).join('')+
-      (a.staleSyncs||[]).map(s=>`<div class="alert"><b>Synchro en panne</b> ${esc(s.logement)} depuis ${esc(s.heures)} h</div>`).join('')+
-      (a.unassignedMenages||[]).map(i=>`<div class="alert"><b>Ménage non affecté</b> ${esc(i)}</div>`).join('');inner=pgHead('Conciergerie','Alertes')+(h?'<div class="tlist">'+h+'</div>':'<div class="empty">Aucune alerte. 👍</div>')}
+    const h=alertesListe(d).join('')+
+      (a.unassignedMenages||[]).map(i=>{const m=d.menages.find(x=>x.id===i);return `<div class="alert"><b>Ménage non affecté</b> ${m?esc(m.logement.nom)+', '+esc(m.jour)+' '+fmtDate(m.date):esc(i)}</div>`}).join('')+doublonsListe(d).join('');inner=pgHead('Conciergerie','Alertes')+(h?'<div class="tlist">'+h+'</div>':'<div class="empty">Aucune alerte. 👍</div>')}
   else{const f=S.filter||'Tous',t=d.today,M=d.menages.filter(m=>m.statut!=='Annulé');
     const n={a:M.filter(m=>m.statut==='À affecter').length,j:M.filter(m=>m.date===t&&m.statut!=='Terminé').length,v:M.filter(m=>m.date>t).length,f:M.filter(m=>m.statut==='Terminé').length};
     const keep=m=>f==='À affecter'?m.statut==='À affecter':f==="Aujourd'hui"?(m.date===t&&m.statut!=='Terminé'):f==='À venir'?m.date>t:f==='Terminés'?m.statut==='Terminé':true;
@@ -458,21 +457,32 @@ function journeeHtml(d){
   const aff=d.menages.filter(m=>m.statut==='À affecter'&&m.date>=t).map(m=>line(`data-open="${esc(m.id)}"`,m.logement.nom,(m.jour||'')+' '+fmtDate(m.date),pill(m.statut)));
   const itv=w.interventions.filter(i=>i.statut!=='Clôturée'&&(i.urgence==='Haute'||!i.agent)).map(i=>line('data-tab-go="Interventions"',i.logement.nom,i.type+(i.urgence==='Haute'?' · URGENT':'')+' · '+i.description,pill(i.statut)));
   const tch=w.taches.filter(k=>k.statut!=='Faite'&&k.echeance&&k.echeance<=t).map(k=>line('data-tab-go="Tâches"',k.titre,(k.echeance<t?'en retard depuis le ':"pour aujourd'hui · ")+fmtDate(k.echeance)));
-  const al=(a.overlaps||[]).map(o=>`<div class="alert"><b>Chevauchement</b> ${esc(o.join(' / '))}</div>`).concat((a.staleSyncs||[]).map(s=>`<div class="alert"><b>Synchro en panne</b> ${esc(nom(s.logement))} depuis ${esc(s.heures)} h</div>`));
+  const al=alertesListe(d);
   const kb=pgHead('Conciergerie · '+fmtDate(t),'Ma journée')+kpiBar([['Alertes',al.length,'alertes',al.length?'#b3392d':'#2f7d4f'],['Calendrier',arr.length+dep.length,'arr./dép.','#0F5C5A'],['Ménages',men.length,'ménages','#10303A'],['Interventions',itv.length,'urgences',itv.length?'#E08A2E':'#2f7d4f'],['Tâches',tch.length,'tâches',tch.length?'#E08A2E':'#2f7d4f']],'','data-tab-go');
   return kb+sec('Alertes',al,'Aucune alerte.')+sec('Arrivées',arr,"Aucune arrivée aujourd'hui.")+sec('Départs',dep,"Aucun départ aujourd'hui.")+sec('Ménages du jour',men,"Aucun ménage aujourd'hui.")+sec('Ménages à affecter',aff,'Tout est affecté.')+sec('Interventions à traiter (urgentes ou non affectées)',itv,"Rien d'urgent.")+sec('Tâches du jour et en retard',tch,'Aucune tâche en retard.')}
 
 /* ===== Calendrier global et fiches logement (gestion) ===== */
 function addDays(s,n){const d=new Date(s+'T12:00:00');d.setDate(d.getDate()+n);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+/* Alertes en clair : nom du logement, plateformes et dates plutôt que des identifiants. */
+function nomLogement(d,id){return ((((d.plan||{}).logements||[]).find(l=>l.id===id))||{}).nom||id}
+function sejour(d,id){const r=((d.plan||{}).resas||[]).find(x=>x.id===id);return r?r.canal+' du '+fmtDate(r.start)+' au '+fmtDate(r.end):id}
+function paire(d,p){const r=((d.plan||{}).resas||[]).find(x=>p.includes(x.id));return r?nomLogement(d,r.logement)+' : ':''}
+function synchroTexte(s){const c=s.canal?' ('+s.canal+')':'';return s.etat==='jamais'?['Calendrier jamais lu',c+' : vérifiez le lien']:s.etat==='vide'?['Calendrier vide',c+' : réservations conservées 24 h, vérifiez sur la plateforme']:['Synchro en panne',c+' depuis '+s.heures+' h']}
+function alertesListe(d){const a=d.alertes||{};
+  return (a.overlaps||[]).map(p=>`<div class="alert"><b>Chevauchement</b> ${esc(paire(d,p)+sejour(d,p[0])+' et '+sejour(d,p[1]))}</div>`)
+    .concat((a.staleSyncs||[]).map(s=>{const t=synchroTexte(s);return `<div class="alert"><b>${t[0]}</b> ${esc(nomLogement(d,s.logement)+t[1])}</div>`}))}
+/* Mêmes dates sur deux plateformes : information à vérifier, hors compteur d'alertes. */
+function doublonsListe(d){return ((d.alertes||{}).doublons||[]).map(p=>{const r=((d.plan||{}).resas||[]).find(x=>p.includes(x.id));
+  return r?`<div class="card static"><div class="grow"><b>À vérifier : mêmes dates sur deux plateformes</b><span class="mute">${esc(nomLogement(d,r.logement)+', du '+fmtDate(r.start)+' au '+fmtDate(r.end)+' ('+r.canal+'). Une plateforme recopie souvent la réservation de l’autre. Si ce sont deux voyageurs différents, annulez-en une.')}</span></div></div>`:''})}
 function calendrierHtml(d){
   const p=d.plan||{resas:[],logements:[]},start=addDays(d.today,S.cal||0),days=[];for(let i=0;i<14;i++)days.push(addDays(start,i));
   const head=days.map(x=>`<th class="${x===d.today?'tdy':''}">${x.slice(8)}<small>${['di','lu','ma','me','je','ve','sa'][new Date(x+'T12:00:00').getDay()]}</small></th>`).join('');
   const rows=p.logements.map(l=>{const rs=p.resas.filter(r=>r.logement===l.id),ms=d.menages.filter(m=>m.logement.id===l.id&&m.statut!=='Annulé');
     return `<tr><th class="lg" data-lopen="${esc(l.id)}">${esc(l.nom)}</th>`+days.map(x=>{const c=rs.filter(r=>r.start<=x&&x<r.end),m=ms.some(k=>k.date===x),ar=rs.some(r=>r.start===x);
-      return `<td class="${c.length>1?'cx':c.length?'oc':''}${ar?' ar':''}">${m?'<i>M</i>':''}</td>`}).join('')+'</tr>'}).join('');
+      return `<td class="${c.filter(r=>!r.bloc).length>1?'cx':c.length?'oc':''}${ar?' ar':''}">${m?'<i>M</i>':''}</td>`}).join('')+'</tr>'}).join('');
   return pgHead('Conciergerie · 14 jours','Calendrier')+`<div class="calnav"><button class="tab" data-cal="-7">‹ 7 j</button><button class="tab" data-cal="0">Aujourd'hui</button><button class="tab" data-cal="7">7 j ›</button></div><div class="calwrap"><table class="cal"><tr><th class="lg"></th>${head}</tr>${rows}</table></div><p class="mute">Bande bleue : logement occupé · M : ménage · rouge : chevauchement · trait foncé : arrivée</p>`}
 function logementsHtml(d){const p=d.plan||{logements:[]},st=((d.alertes||{}).staleSyncs||[]).map(s=>s.logement);
-  return pgHead('Conciergerie · '+p.logements.length+' logements','Logements')+(p.logements.length?'<div class="tlist">'+p.logements.map(l=>rowH(st.includes(l.id)?'late':'soon',`data-lopen="${esc(l.id)}"`,esc(l.nom),esc(l.type)+' · '+esc(l.adresse),st.includes(l.id)?'<span class="pill p-red">Synchro en panne</span>':'')).join('')+'</div>':'<div class="empty">Aucun logement.</div>')}
+  return pgHead('Conciergerie · '+p.logements.length+' logements','Logements')+(p.logements.length?'<div class="tlist">'+p.logements.map(l=>rowH(st.includes(l.id)?'late':'soon',`data-lopen="${esc(l.id)}"`,esc(l.nom),esc(l.type)+' · '+esc(l.adresse),st.includes(l.id)?'<span class="pill p-red">Synchro à vérifier</span>':'')).join('')+'</div>':'<div class="empty">Aucun logement.</div>')}
 function openLogement(id){const l=((S.data.plan||{}).logements||[]).find(x=>x.id===id);if(!l)return;S.detail=l;S.view='detail';paintLogement()}
 function paintLogement(){
   const d=S.data,l=S.detail,p=d.plan||{resas:[]},t=d.today;
@@ -482,7 +492,7 @@ function paintLogement(){
   const stale=((d.alertes||{}).staleSyncs||[]).some(s=>s.logement===l.id);
   let el=$('#sheet');if(!el){el=document.createElement('div');el.id='sheet';el.className='sheet';document.body.appendChild(el)}
   el.innerHTML=`<div class="bar"><button class="x" id="back" aria-label="Fermer">✕</button><h1>${esc(l.nom)}</h1></div>
-  <div class="body"><div class="card static"><div class="grow"><b>${esc(l.type)}</b><span class="mute">Propriétaire ${esc(l.proprio||'—')} · ${l.ical?(l.synchro?'iCal synchronisé le '+esc(l.synchro):'iCal jamais synchronisé'):'pas de lien iCal'}${stale?' · EN PANNE':''}</span></div></div>
+  <div class="body"><div class="card static"><div class="grow"><b>${esc(l.type)}</b><span class="mute">Propriétaire ${esc(l.proprio||'—')} · ${l.ical?(l.synchro?'iCal synchronisé le '+esc(l.synchro):'iCal jamais synchronisé'):'pas de lien iCal'}${stale?' · À VÉRIFIER':''}</span></div></div>
   ${l.ical?`<label class="card static ical"><div class="grow"><b>Synchronisation iCal</b><span class="mute" id="licst">${l.icalActif!==false?'Active : les réservations sont importées automatiquement':'Désactivée : aucune réservation importée, aucune alerte de panne'}</span></div><input type="checkbox" id="lical" role="switch" ${l.icalActif!==false?'checked':''} style="width:24px;height:24px"></label>`:''}
   <h2>Adresse</h2><input class="field" id="ladr" value="${esc(l.adresse)}" style="width:100%">
   <h2>Consignes d'accès</h2><textarea id="lcons">${esc(l.consignes)}</textarea><button class="btn or" id="lsave" style="margin-top:8px">Enregistrer</button>

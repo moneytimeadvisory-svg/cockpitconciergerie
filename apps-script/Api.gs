@@ -90,7 +90,7 @@ function ids_(s) { return String(s || '').split(',').filter(function (x) { retur
 function menageView_(m, withDetail) {
   var log = logementOf_(m['ID logement']) || {};
   var pts = points_(m['Liste de contrôle']), coches = parseJson_(m['Cochés (JSON)']);
-  var v = { id: m['ID'], date: day_(m['Date (suit la réservation)']), jour: m['Jour (déduit)'], statut: m['Statut'], agent: m['ID agent'],
+  var v = { id: m['ID'], date: m.date, jour: m.jour, statut: m['Statut'], agent: m['ID agent'],
     logement: { id: log['ID'], nom: log['Nom'], adresse: log['Adresse'] }, total: pts.length, coches: coches.length,
     photos: ids_(m['Photos (ids Drive)']).length };
   if (withDetail) {
@@ -103,7 +103,7 @@ function menageView_(m, withDetail) {
   return v;
 }
 function menageFor_(me, id) {
-  var t = table_('Menages');
+  var t = menages_();
   var m = t.rows.filter(function (r) { return r['ID'] === id; })[0];
   if (!m) throw new Error('Ménage inconnu');
   if (me.role !== 'Gestion' && m['ID agent'] !== me.id) throw new Error('Accès refusé');
@@ -117,7 +117,7 @@ var READS = {
     need_(me, ['Ménage']);
     var limit = new Date(); limit.setDate(limit.getDate() - 7);
     var min = Utilities.formatDate(limit, TZ, 'yyyy-MM-dd');
-    var list = table_('Menages').rows.filter(function (m) { return m['ID agent'] === me.id && m['Statut'] !== 'Annulé' && day_(m['Date (suit la réservation)']) >= min; })
+    var list = menages_().rows.filter(function (m) { return m['ID agent'] === me.id && m['Statut'] !== 'Annulé' && m.date >= min; })
       .map(function (m) { return menageView_(m, false); })
       .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
     return { today: today_(), menages: list, logements: myLogements_(me) };
@@ -127,7 +127,7 @@ var READS = {
     need_(me, ['Gestion']);
     var agents = ref_('Codes').rows.filter(function (c) { return c['Rôle'] === 'Ménage' && c['Actif'] === 'Oui'; })
       .map(function (c) { return { id: c['ID personne'], nom: c['Nom'] }; });
-    var list = table_('Menages').rows.filter(function (m) { return m['Statut'] !== 'Annulé'; }).map(function (m) { return menageView_(m, false); })
+    var list = menages_().rows.filter(function (m) { return m['Statut'] !== 'Annulé'; }).map(function (m) { return menageView_(m, false); })
       .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
     return { today: today_(), menages: list, agents: agents, alertes: alerts(), logements: allLogements_(), work: work_(), plan: planning_() };
   },
@@ -152,8 +152,18 @@ var READS = {
 function planning_() {
   var t = today_(), lo = new Date(); lo.setDate(lo.getDate() - 7);
   var min = Utilities.formatDate(lo, TZ, 'yyyy-MM-dd');
-  var resas = table_('Reservations').rows.filter(function (r) { return r['ID'] && r['Statut'] !== 'Annulée' && day_(r['Départ']) >= min; })
-    .map(function (r) { return { id: r['ID'], logement: r['ID logement'], start: day_(r['Arrivée']), end: day_(r['Départ']), canal: r['Canal'], voyageur: r['Voyageur (saisi à la main)'] || '', caution: r['Caution (statut)'] || '' }; });
+  var rows = table_('Reservations').rows.filter(function (r) { return r['ID'] && r['Statut'] !== 'Annulée' && day_(r['Départ']) >= min; });
+  var info = {}; rows.forEach(function (r) { info[r['ID']] = r; });
+  var vues = rows.map(resaView_), cache = {}, canaux = {};
+  findPairs_(vues, 'doublon').forEach(function (p) {      // même séjour vu par deux calendriers : une seule bande
+    if (cache[p[0]]) return;
+    cache[p[1]] = true; canaux[p[0]] = (canaux[p[0]] || []).concat([info[p[1]]['Canal']]);
+  });
+  var resas = vues.filter(function (v) { return !cache[v.id]; }).map(function (v) {
+    var r = info[v.id];
+    return { id: v.id, logement: v.logement, start: v.start, end: v.end, canal: [v.canal].concat(canaux[v.id] || []).join(' + '), bloc: v.icalBloc,
+      voyageur: r['Voyageur (saisi à la main)'] || '', caution: r['Caution (statut)'] || '' };
+  });
   var logements = ref_('Logements').rows.map(function (l) {
     var s = l['Dernière synchro iCal'];
     return { id: l['ID'], nom: l['Nom'], adresse: l['Adresse'] || '', type: l['Type'] || '', proprio: l['ID propriétaire'] || '', consignes: l['Consignes d\'accès'] || '',
