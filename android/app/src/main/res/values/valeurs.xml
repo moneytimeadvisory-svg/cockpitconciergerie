@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nom">Conciergerie</string>
+    <string name="adresse" translatable="false">https://moneytimeadvisory-svg.github.io/cockpitconciergerie/</string>
+    <string name="preuve" translatable="false">[{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\"target\":{\"namespace\":\"web\",\"site\":\"https://moneytimeadvisory-svg.github.io\"}}]</string>
+    <color name="marine">#10303A</color>
+    <color name="creme">#F6F4EF</color>
+</resources>

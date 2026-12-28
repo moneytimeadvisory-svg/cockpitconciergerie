@@ -1,0 +1,12 @@
+plugins { id 'com.android.application' }
+// Clé hors du dépôt : voir apk.sh
+def p = new Properties(), f = file(System.getenv('CONCIERGERIE_SIGNATURE') ?: '/introuvable')
+if (f.exists()) f.withInputStream { p.load(it) }
+android {
+    namespace 'fr.cockpit.conciergerie'
+    compileSdk 37
+    defaultConfig { applicationId 'fr.cockpit.conciergerie'; minSdk 26; targetSdk 37; versionCode 1; versionName '1.0.0' }
+    signingConfigs { release { if (f.exists()) { storeFile new File(f.parentFile, p.fichier); storePassword p.motDePasse; keyAlias p.alias; keyPassword p.motDePasse } } }
+    buildTypes { release { signingConfig signingConfigs.release; minifyEnabled true; shrinkResources true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt') } }
+}
+dependencies { implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0' }

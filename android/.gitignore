@@ -1,0 +1,8 @@
+build/
+.gradle/
+outils/
+local.properties
+*.apk
+*.aab
+*.p12
+signature.properties
