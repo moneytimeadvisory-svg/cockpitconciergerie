@@ -305,7 +305,7 @@ function conflictOf_(id) { return alerts().overlaps.filter(function (pr) { retur
  * Un chevauchement n'empêche pas la saisie (la réalité prime) : il est signalé dans le retour et par l'alerte du classeur.
  */
 function addManualReservation_(personId, p) {
-  requireRole_(personId, ['Gestion']);
+  requireRole_(personId, GERANTS);
   var logs = table_('Logements').rows;
   if (!logs.some(function (l) { return l['ID'] === p.logement; })) throw new Error('Logement inconnu : ' + p.logement);
   if (CANAUX.indexOf(p.canal) < 0) throw new Error('Canal invalide : ' + p.canal);
@@ -323,7 +323,7 @@ function addManualReservation_(personId, p) {
 }
 /** Seuls les champs fournis changent. Une réservation importée garde ses dates : elles viennent de la plateforme. */
 function updateReservation_(personId, p) {
-  requireRole_(personId, ['Gestion']);
+  requireRole_(personId, GERANTS);
   var x = rowById_('Reservations', p.id, 'Réservation'), r = x.r, has = function (k) { return p[k] !== undefined && p[k] !== null; };
   if (r['Statut'] !== 'Active') throw new Error('Cette réservation est annulée');
   if (r['Source'] !== 'Manuelle' && (has('arrivee') || has('depart') || has('canal'))) throw new Error('Une réservation importée se modifie sur la plateforme d\'origine');
@@ -345,7 +345,7 @@ function updateReservation_(personId, p) {
   return { id: p.id, chevauchement: conflictOf_(p.id) };
 }
 function cancelReservation_(personId, resId) {
-  requireRole_(personId, ['Gestion']);
+  requireRole_(personId, GERANTS);
   var x = rowById_('Reservations', resId, 'Réservation');
   if (x.r['Source'] !== 'Manuelle') throw new Error('Une réservation importée s\'annule sur la plateforme d\'origine');
   if (x.r['Statut'] !== 'Active') return { id: resId };

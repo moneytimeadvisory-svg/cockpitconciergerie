@@ -231,17 +231,19 @@ function loginHtml(){
   if(S.lien)return `<p class="mute">Votre lien est prêt. Cet appareil restera connecté.</p><div class="err" id="err"></div><button class="btn big" id="lbtn">Entrer</button>`;
   if(S.envoye)return `<p>Si <b>${esc(S.envoye)}</b> a un accès, un lien vient d'être envoyé.</p><p class="mute">Ouvrez-le dans les 15 minutes. Pensez à regarder dans les indésirables.</p><div class="err" id="err"></div><button class="btn ghost big" id="lautre">Recommencer</button>`;
   return `<p class="mute">Recevez un lien de connexion, sans mot de passe</p><input id="mail" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="Votre e-mail" aria-label="Votre e-mail" style="letter-spacing:0"><div class="err" id="err"></div>
-    <button class="btn big" id="lbtn">Recevoir mon lien</button><p class="mute" style="margin-top:22px">Vous faites partie de l'équipe ? Ouvrez le lien envoyé par votre gérant.</p>`}
+    <button class="btn big" id="lbtn">Recevoir mon lien</button><p class="mute" style="margin-top:22px">Vous faites partie de l'équipe ? Ouvrez le lien envoyé par votre gestionnaire.</p>`}
 window.addEventListener('hashchange',()=>{if(lireLien()){const s=$('#sheet');if(s)s.remove();S.view='list';render()}});
 
 /* ===== Chargement ===== */
 function jourLocal(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+/* « Gestion » : gestionnaire principal. « Gestionnaire » : seulement les logements confiés, contrôlé par le serveur. */
+const gere=()=>!!S.me&&['Gestion','Gestionnaire'].includes(S.me.role),principal=()=>!!S.me&&S.me.role==='Gestion',roleTxt=q=>q==='Gestion'?'Gestionnaire principal':q;
 const enAttente=async id=>(await DB.all()).filter(o=>o.by===S.me.id&&o.payload&&o.payload.id===id);
 /* Fiches des ménages proches, gardées pour une ouverture sans réseau. Une fiche avec des saisies en attente n'est pas remplacée. */
 async function garderFiches(l){for(const f of l||[])if(!(await enAttente(f.id)).length)await DB.set('d:'+f.id,f)}
 async function loadList(silent){
   if(!S.token)return;
-  const action=S.me.role==='Gestion'?'listMenages':S.me.role==='Ménage'?'myMenages':S.me.role==='Jardin et entretien'?'myInterventions':null;
+  const action=gere()?'listMenages':S.me.role==='Ménage'?'myMenages':S.me.role==='Jardin et entretien'?'myInterventions':null;
   if(!action){S.data={menages:[],today:'',logements:[]};render();return}
   if(!S.data){const c=await DB.get('cache');if(c&&c.role===S.me.role&&!S.data){S.data=Object.assign(c.data,{today:jourLocal()});if(S.view==='list')render()}}      // la dernière liste s'affiche tout de suite
   if(S.guideVu===undefined)S.guideVu=!!(await DB.get('guide'));
@@ -264,11 +266,11 @@ function render(){
   const bar=`<div class="bar"><h1>Conciergerie</h1><span class="who">${esc(S.me.nom)}</span><span id="net" class="net"></span><button class="x" style="background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:10px;padding:8px 10px;cursor:pointer" id="cloche" aria-label="Notifications">🔔</button><button class="x" style="background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:10px;padding:8px 10px;cursor:pointer" id="out">Quitter</button></div>`;
   let body='';
   if(S.me.role==='Ménage')body=agentList();
-  else if(S.me.role==='Gestion')body=gestionList();
+  else if(gere())body=gestionList();
   else if(S.me.role==='Jardin et entretien')body=jardinList();
   else body=`<main><h2>Bonjour ${esc(S.me.nom)}</h2></main>`;
   const fab=(S.me.role==='Ménage'||S.me.role==='Jardin et entretien')?`<button class="btn or fab" id="inc">Signaler un incident</button>`:'';
-  app.innerHTML=`<div class="hdw">${bar}${S.me.role==='Gestion'?navHtml():''}</div>`+(S.data&&S.guideVu===false&&!G?`<div class="propose"><span><b>Premiers pas</b><br>Un guide vous montre l’essentiel, étape par étape, en ${S.me.role==='Gestion'?'3':'2'} minutes.</span><button class="btn or" id="g-oui">Commencer</button><button class="btn ghost" id="g-non">Plus tard</button></div>`:S.proposer&&!G?`<div class="propose"><span>Être prévenu ${S.me.role==='Gestion'?'d’un incident ou d’un conflit de dates':'quand un travail vous est confié'} ?</span><button class="btn or" id="n-oui">Activer</button><button class="btn ghost" id="n-non">Plus tard</button></div>`:'')+body+(S.data&&!G?'<div class="revoir"><button class="btn ghost" id="g-go">Guide pas à pas</button></div>':'')+fab;
+  app.innerHTML=`<div class="hdw">${bar}${gere()?navHtml():''}</div>`+(S.data&&S.guideVu===false&&!G?`<div class="propose"><span><b>Premiers pas</b><br>Un guide vous montre l’essentiel, étape par étape, en ${gere()?'3':'2'} minutes.</span><button class="btn or" id="g-oui">Commencer</button><button class="btn ghost" id="g-non">Plus tard</button></div>`:S.proposer&&!G?`<div class="propose"><span>Être prévenu ${gere()?'d’un incident ou d’un conflit de dates':'quand un travail vous est confié'} ?</span><button class="btn or" id="n-oui">Activer</button><button class="btn ghost" id="n-non">Plus tard</button></div>`:'')+body+(S.data&&!G?'<div class="revoir"><button class="btn ghost" id="g-go">Guide pas à pas</button></div>':'')+fab;
   ['g-oui','g-go'].forEach(i=>{if($('#'+i))$('#'+i).onclick=()=>lancerGuide()});if($('#g-non'))$('#g-non').onclick=()=>finGuide();
   $('#cloche').onclick=ecranNotifs;if($('#n-oui'))$('#n-oui').onclick=ecranNotifs;if($('#n-non'))$('#n-non').onclick=async()=>{S.proposer=false;await DB.set('plusTard',1);render()};
   {const nv=document.querySelector('.mainnav'),on=nv&&nv.querySelector('.on');if(on)nv.scrollLeft=on.offsetLeft-(nv.clientWidth-on.clientWidth)/2};
@@ -467,7 +469,7 @@ async function openDetail(id){
 function closeSheet(){const s=$('#sheet');if(s)s.remove();S.view='list';S.detail=null;loadList(true)}
 function paintDetail(){
   S.finAsk=null;
-  const d=S.detail,isG=S.me.role==='Gestion',live=d.statut==='En cours',locked=isG||d.statut!=='En cours';
+  const d=S.detail,isG=gere(),live=d.statut==='En cours',locked=isG||d.statut!=='En cours';
   const loc=S.localPhotos[d.id]||[];
   let el=$('#sheet');if(!el){el=document.createElement('div');el.id='sheet';el.className='sheet';document.body.appendChild(el)}
   const pts=d.points.map(p=>`<label class="check ${p.coche?'done':''}"><input type="checkbox" data-pt="${esc(p.id)}" ${p.coche?'checked':''} ${locked?'disabled':''}><span>${esc(p.texte)}</span></label>`).join('');
@@ -543,7 +545,7 @@ function paintLogement(){
   const stale=((d.alertes||{}).staleSyncs||[]).some(s=>s.logement===l.id);
   let el=$('#sheet');if(!el){el=document.createElement('div');el.id='sheet';el.className='sheet';document.body.appendChild(el)}
   el.innerHTML=`<div class="bar"><button class="x" id="back" aria-label="Fermer">✕</button><h1>${esc(l.nom)}</h1></div>
-  <div class="body"><div class="card static"><div class="grow"><b>${esc(l.type)}</b><span class="mute">Propriétaire ${esc(l.proprio||'—')} · ${l.ical?(l.synchro?'iCal synchronisé le '+esc(l.synchro):'iCal jamais synchronisé'):'pas de lien iCal'}${stale?' · À VÉRIFIER':''}</span></div></div>
+  <div class="body"><div class="card static"><div class="grow"><b>${esc(l.type)}</b><span class="mute">Propriétaire : ${esc(l.proprio||'non renseigné')} · ${l.ical?(l.synchro?'iCal synchronisé le '+esc(l.synchro):'iCal jamais synchronisé'):'pas de lien iCal'}${stale?' · À VÉRIFIER':''}</span></div></div>
   ${l.ical?`<label class="card static ical"><div class="grow"><b>Synchronisation iCal</b><span class="mute" id="licst">${l.icalActif!==false?'Active : les réservations sont importées automatiquement':'Désactivée : aucune réservation importée, aucune alerte de panne'}</span></div><input type="checkbox" id="lical" role="switch" ${l.icalActif!==false?'checked':''} style="width:24px;height:24px"></label>`:''}
   <button class="btn ghost" id="ledit">Modifier la fiche et les calendriers</button>
   ${confHtml(l.id)}
@@ -608,7 +610,7 @@ async function decompte(annee){
     const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=nom;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}}
 
 /* ===== Saisie : réservations, logements, personnes (gestion) ===== */
-const SUITE=()=>S.online?'':' · sera envoyé au retour du réseau',TYPES=['Studio','T1','T2','T3','T4','Maison','Villa','Loft','Chambre','Appartement'],ROLES=['Ménage','Jardin et entretien'];
+const SUITE=()=>S.online?'':' · sera envoyé au retour du réseau',TYPES=['Studio','T1','T2','T3','T4','Maison','Villa','Loft','Chambre','Appartement'],ROLES=['Ménage','Jardin et entretien','Gestionnaire'];
 const optH=(v,l,sel)=>`<option value="${esc(v)}" ${v===sel?'selected':''}>${esc(l)}</option>`;
 function feuille(titre,html){
   let el=$('#sheet');if(!el){el=document.createElement('div');el.id='sheet';el.className='sheet';document.body.appendChild(el)}
@@ -660,18 +662,19 @@ function formResa(r){
   if($('#r-x'))$('#r-x').onclick=async()=>{if(!confirme($('#r-x'),'Confirmer l’annulation'))return;
     S.data.plan.resas=S.data.plan.resas.filter(x=>x.id!==r.id);await enqueue('cancelReservation',{id:r.id});toast('Réservation annulée'+SUITE(),2500);finFeuille()}}
 function formLogement(l){
-  const isNew=!l,op=uuid(),v=l||{nom:'',type:'',adresse:'',consignes:'',liens:[]},ty=TYPES.includes(v.type)||!v.type?TYPES:[v.type].concat(TYPES),n=(v.liens||[]).length;
+  const isNew=!l,op=uuid(),v=l||{nom:'',type:'',adresse:'',proprio:'',consignes:'',liens:[]},pr=[...new Set(lgts().map(x=>x.proprio).filter(Boolean))].sort(),ty=TYPES.includes(v.type)||!v.type?TYPES:[v.type].concat(TYPES),n=(v.liens||[]).length;
   feuille(isNew?'Nouveau logement':v.nom,`<form class="tform" onsubmit="return false">
    <label class="fld full">Nom<input class="field" id="l-nom" maxlength="80" value="${esc(v.nom)}" placeholder="Ex. Studio Promenade"></label>
    <label class="fld full">Type<select class="field" id="l-type">${optH('','À préciser',v.type)}${ty.map(x=>optH(x,x,v.type)).join('')}</select></label>
    <label class="fld full">Adresse<input class="field" id="l-adr" maxlength="200" value="${esc(v.adresse)}"></label>
+   <label class="fld full">Propriétaire du logement<input class="field" id="l-pro" maxlength="80" list="l-pros" autocomplete="off" value="${esc(v.proprio||'')}" placeholder="Nom de celui pour qui vous le gérez"><datalist id="l-pros">${pr.map(x=>`<option value="${esc(x)}">`).join('')}</datalist></label>
    <label class="fld full">Consignes d'accès<textarea id="l-con" rows="4" maxlength="1000" placeholder="Boîte à clés, étage, code…">${esc(v.consignes)}</textarea></label>
    <div class="fld full rb"><button class="btn or" id="l-ok" type="button">${isNew?'Ajouter le logement':'Enregistrer'}</button></div></form>
    ${isNew?'<p class="mute">Les calendriers Airbnb et Booking s’ajoutent juste après.</p>':`<h2>Calendriers des plateformes</h2>
    <p class="mute">${n?'Reliés : '+esc(v.liens.join(', '))+'.':'Aucun calendrier relié.'} Sur Airbnb ou Booking, copiez le lien d'exportation du calendrier, puis collez-le ici. Il est secret : l'application ne le réaffiche pas.</p>
    <textarea id="l-ical" rows="3" placeholder="https://…" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea><div id="l-res"></div>
    <div class="rb" style="margin-top:8px"><button class="btn or" id="l-add" type="button">Ajouter ce lien</button>${n?'<button class="btn ghost" id="l-rep" type="button">Remplacer les liens reliés</button>':''}</div>`}`);
-  $('#l-ok').onclick=async()=>{const o={nom:$('#l-nom').value.trim(),type:$('#l-type').value,adresse:$('#l-adr').value.trim(),consignes:$('#l-con').value.trim()};
+  $('#l-ok').onclick=async()=>{const o={nom:$('#l-nom').value.trim(),type:$('#l-type').value,adresse:$('#l-adr').value.trim(),proprio:$('#l-pro').value.trim(),consignes:$('#l-con').value.trim()};
     if(!o.nom){toast('Donnez un nom au logement');return}
     if(isNew){const r=await direct($('#l-ok'),'addLogement',o,op);if(!r)return;toast('Logement ajouté',2000);await loadList(true);
       const c=r.data&&((S.data.plan||{}).logements||[]).find(x=>x.id===r.data.id);if(c)formLogement(c);else finFeuille();return}
@@ -684,8 +687,9 @@ function formLogement(l){
   if($('#l-add'))$('#l-add').onclick=()=>lien($('#l-add'),'ajouter');
   if($('#l-rep'))$('#l-rep').onclick=()=>{if(confirme($('#l-rep'),'Confirmer le remplacement'))lien($('#l-rep'),'remplacer')}}
 function appareilsTxt(x){const n=(x.appareils||[]).length;return n?n+' appareil'+(n>1?'s':'')+' connecté'+(n>1?'s':''):'pas encore connecté'}
-function personnesHtml(d){const L=(d.personnes||[]).filter(x=>x.terrain||x.role==='Gestion').sort((a,b)=>b.actif-a.actif);
-  return pgHead('Conciergerie · accès','Personnes','<button class="btn or" data-newpers>+ Personne</button>')+(L.length?'<div class="tlist">'+L.map(x=>rowH(x.actif?'soon':'isdone',x.terrain||x.moi?`data-popen="${esc(x.id)}" style="cursor:pointer"`:'',esc(x.nom)+(x.moi?' (vous)':''),esc(x.role)+(x.actif?' · '+appareilsTxt(x):''),x.actif?avatar(x.nom):'<span class="pill p-grey">Sans accès</span>')).join('')+'</div>':'<div class="empty">Aucune personne.</div>')}
+const confiesTxt=x=>x.logements==='Tous'?'tous les logements':(n=>n+' logement'+(n>1?'s':''))((x.logements||[]).length);
+function personnesHtml(d){const L=(d.personnes||[]).filter(x=>x.terrain||['Gestion','Gestionnaire'].includes(x.role)).sort((a,b)=>b.actif-a.actif);
+  return pgHead('Conciergerie · accès',principal()?'Personnes':'Mon accès',principal()?'<button class="btn or" data-newpers>+ Personne</button>':'')+(principal()?'':'<p class="mute">L’équipe et les accès sont gérés par le gestionnaire principal.</p>')+(L.length?'<div class="tlist">'+L.map(x=>rowH(x.actif?'soon':'isdone',x.terrain||x.moi||x.role==='Gestionnaire'?`data-popen="${esc(x.id)}" style="cursor:pointer"`:'',esc(x.nom)+(x.moi?' (vous)':''),esc(roleTxt(x.role))+(x.role==='Gestionnaire'&&!x.moi?' · '+confiesTxt(x):'')+(x.actif?' · '+appareilsTxt(x):''),x.actif?avatar(x.nom):'<span class="pill p-grey">Sans accès</span>')).join('')+'</div>':'<div class="empty">Aucune personne.</div>')}
 function montreLien(nom,lien,moi){
   const txt=moi?lien:'Bonjour '+nom+', voici votre accès à Cockpit Conciergerie. Ouvrez ce lien puis touchez « Entrer » (valable 48 h, une seule fois) : '+lien;
   feuille(moi?'Connecter un autre appareil':'Accès de '+nom,`<p>${moi?'Ouvrez ce lien sur votre autre appareil, puis touchez « Entrer ».':'Envoyez ce lien à '+esc(nom)+'. La personne l’ouvre, touche « Entrer », et reste connectée.'}</p>
@@ -694,17 +698,25 @@ function montreLien(nom,lien,moi){
   <p class="mute">Valable 48 heures, une seule fois. Ne l'envoyez qu'à cette personne : celui qui l'ouvre en premier obtient l'accès.</p><button class="btn ghost big" id="c-ok" type="button">Terminé</button>`);
   $('#c-ok').onclick=finFeuille;$('#c-txt').onclick=e=>e.target.select();
   $('#c-part').onclick=async()=>{try{if(navigator.share)await navigator.share({text:txt});else{await navigator.clipboard.writeText(txt);toast('Message copié')}}catch(e){if(e.name!=='AbortError'){$('#c-txt').select();toast('Sélectionnez le texte et copiez-le',4000)}}}}
+/* Logements confiés à un gestionnaire : tous, ou une liste. */
+function choixLogements(v){const t=v==='Tous',c=(k,l,on,a)=>`<label class="card static" style="cursor:pointer"><input type="checkbox" ${a} ${on?'checked':''} style="width:22px;height:22px"><div class="grow">${esc(l)}</div></label>`;
+  return `<div class="fld full" id="p-logs"><b>Logements confiés</b>${c('','Tous, y compris les prochains',t,'id="p-tous"')}<div id="p-liste">${lgts().map(l=>c('',l.nom+(l.proprio?' · '+l.proprio:''),!t&&(v||[]).includes(l.id),`data-conf="${esc(l.id)}"`)).join('')}</div><span class="mute">Il y gère tout : réservations avec le nom des voyageurs, calendriers, ménages, incidents et conformité. Il ne voit pas les autres logements.</span></div>`}
+const lireLogements=()=>$('#p-tous').checked?'Tous':[...document.querySelectorAll('[data-conf]:checked')].map(e=>e.dataset.conf);
 function formPersonne(x){
-  const isNew=!x,op=uuid(),moi=!isNew&&x.moi,ap=isNew?[]:x.appareils||[];
+  const isNew=!x,ge=!isNew&&x.role==='Gestionnaire',op=uuid(),moi=!isNew&&x.moi,ap=isNew?[]:x.appareils||[];
   feuille(isNew?'Nouvelle personne':x.nom,`${moi?'':`<form class="tform" onsubmit="return false"><label class="fld full">Nom<input class="field" id="p-nom" maxlength="80" value="${esc(isNew?'':x.nom)}" autocomplete="off"></label>
    <label class="fld full">Rôle<select class="field" id="p-role" ${isNew?'':'disabled'}>${ROLES.map(q=>optH(q,q,isNew?'Ménage':x.role)).join('')}</select></label>
-   <div class="fld full rb"><button class="btn or" id="p-ok" type="button">${isNew?'Ajouter et préparer son lien':'Enregistrer le nom'}</button></div></form>`}
-   ${isNew?'<p class="mute">La personne ne verra que le travail que vous lui affectez, jamais le nom des voyageurs.</p>':`<h2>${moi?'Mes appareils':'Accès'}</h2>
+   ${isNew||ge?choixLogements(isNew?[]:x.logements):''}
+   <div class="fld full rb"><button class="btn or" id="p-ok" type="button">${isNew?'Ajouter et préparer son lien':ge?'Enregistrer':'Enregistrer le nom'}</button></div></form>`}
+   ${isNew?'<p class="mute" id="p-aide">La personne ne verra que le travail que vous lui affectez, jamais le nom des voyageurs.</p>':`<h2>${moi?'Mes appareils':'Accès'}</h2>
    ${!x.actif?'<p class="mute">Cette personne n’a plus accès à l’application.</p>':ap.length?ap.map(a=>`<div class="card static"><div class="grow"><b>${esc(a.nom)}${a.ici?' (celui-ci)':''}</b><span class="mute">Utilisé le ${fmtDate(a.vu)} · notifications ${a.notif?'actives':'non activées'}</span></div></div>`).join(''):'<p class="mute">Aucun appareil connecté pour l’instant.</p>'}
    <div class="rb"><button class="btn or" id="p-lien" type="button">${moi?'Connecter un autre appareil':x.actif?'Envoyer un accès':'Redonner un accès'}</button>${ap.filter(a=>!a.ici).length?`<button class="btn ghost" id="p-dec" type="button">${moi?'Déconnecter mes autres appareils':'Téléphone perdu : tout déconnecter'}</button>`:''}${x.actif&&!moi?'<button class="btn ghost" id="p-x" type="button">Retirer l’accès</button>':''}</div>`}`);
+  if($('#p-logs')){const voir=()=>{const on=$('#p-role').value==='Gestionnaire';$('#p-logs').classList.toggle('hide',!on);if($('#p-aide'))$('#p-aide').classList.toggle('hide',on);$('#p-liste').classList.toggle('hide',$('#p-tous').checked)};$('#p-role').onchange=$('#p-tous').onchange=voir;voir()}
   if($('#p-ok'))$('#p-ok').onclick=async()=>{const nom=$('#p-nom').value.trim();if(!nom){toast('Donnez un nom');return}
+    const role=$('#p-role').value,o=role==='Gestionnaire'?{logements:lireLogements()}:{};if(o.logements&&!o.logements.length){toast('Choisissez au moins un logement');return}
+    if(ge){if(await direct($('#p-ok'),'setPersonne',Object.assign({id:x.id,nom},o),op)){toast('Enregistré',2000);finFeuille()}return}
     if(!isNew){x.nom=nom;await enqueue('setPersonne',{id:x.id,nom});toast('Enregistré'+SUITE(),2500);finFeuille();return}
-    const r=await direct($('#p-ok'),'addPersonne',{nom,role:$('#p-role').value},op);if(!r)return;
+    const r=await direct($('#p-ok'),'addPersonne',Object.assign({nom,role},o),op);if(!r)return;
     if(r.data)montreLien(nom,r.data.lien);else{toast('Personne déjà ajoutée : envoyez-lui un accès depuis sa fiche',5000);finFeuille()}};
   if($('#p-lien'))$('#p-lien').onclick=async()=>{const r=await direct($('#p-lien'),'nouveauLien',{id:x.id});if(r&&r.data)montreLien(x.nom,r.data.lien,moi)};
   if($('#p-dec'))$('#p-dec').onclick=async()=>{const b=$('#p-dec');if(!confirme(b,'Confirmer la déconnexion'))return;if(await direct(b,'deconnecter',{id:x.id})){toast('Appareils déconnectés',2500);finFeuille()}};
@@ -742,11 +754,12 @@ function paintIntervention(){
 const EXO='EXERCICE';let G=null;
 const onglet=t=>()=>{if(S.tab!==t){S.tab=t;render()}},lgts=()=>((S.data||{}).plan||{}).logements||[],AIDE_CLOCHE=()=>IOS&&!navigator.standalone?'Touchez la cloche. Sur iPhone, l’appli doit d’abord être posée sur l’écran d’accueil : les étapes s’affichent.':'Touchez la cloche, puis « Activer les notifications ».';
 const GUIDES={
+ 'Gestionnaire':()=>GUIDES.Gestion().filter(e=>e.t!=='Votre équipe').map((e,i)=>i?e:Object.assign(e,{x:'Voici les logements qu’on vous confie. Vous pouvez aussi en ajouter : le gestionnaire principal est prévenu.',el:'main [data-lopen],[data-newlog]'})),
  'Gestion':()=>[
   {t:'Vos logements',x:'Commencez ici : ajoutez chaque logement avec son adresse et ses consignes d’accès.',va:onglet('Logements'),el:'[data-newlog]',fait:()=>lgts().length>0},
   {t:'Reliez Airbnb et Booking',x:'Ouvrez un logement, touchez « Modifier la fiche et les calendriers », puis collez le lien du calendrier. Les réservations arrivent ensuite toutes seules.',va:onglet('Logements'),el:'main [data-lopen],[data-newlog]',fait:()=>lgts().some(l=>(l.liens||[]).length)},
   {t:'Le calendrier',x:'Touchez un jour libre pour ajouter une réservation, un jour occupé pour l’ouvrir. Le rouge signale deux réservations en même temps.',va:onglet('Calendrier'),el:'.calwrap'},
-  {t:'Votre équipe',x:'Ajoutez une personne et envoyez-lui son lien de connexion. Elle ne voit que son travail.',va:onglet('Personnes'),el:'[data-newpers]',fait:()=>(S.data.personnes||[]).some(x=>x.terrain&&x.actif)},
+  {t:'Votre équipe',x:'Ajoutez une personne et envoyez-lui son lien de connexion. L’équipe ne voit que son travail, un gestionnaire ne voit que les logements que vous lui confiez.',va:onglet('Personnes'),el:'[data-newpers]',fait:()=>(S.data.personnes||[]).some(x=>x.terrain&&x.actif)},
   {t:'Les ménages',x:'Chaque réservation prépare un ménage au départ. Choisissez qui s’en occupe avec « Affecter… ».',va:()=>{S.filter='Tous';S.tab='Ménages';render()},el:'[data-assign],.kpis'},
   {t:'La conformité',x:'Ouvrez un logement, puis « Compléter la conformité » : jours loués, numéro d’enregistrement et bail. Le décompte pour la mairie est sous la liste.',va:onglet('Logements'),el:'main [data-lopen],[data-newlog]',fait:()=>{const c=S.data.conformite||[];return c.length>0&&c.every(v=>v.rempli)}},
   {t:'Chaque matin',x:'« Ma journée » réunit les arrivées, les départs, les ménages du jour et les alertes à traiter.',va:onglet('Ma journée'),el:'.kpis'},
@@ -757,14 +770,14 @@ const GUIDES={
   {ex:1,t:'Démarrez',x:'En arrivant, touchez « Démarrer le ménage ».',el:'#start',agir:()=>$('#start').click(),ok:()=>S.detail.statut!=='Affecté'},
   {ex:1,t:'Cochez au fur et à mesure',x:'Touchez un point dès qu’il est fait. Tout est gardé, même sans réseau.',el:'#sheet .check',agir:()=>$('#sheet [data-pt]').click(),ok:()=>S.detail.points.some(p=>p.coche)},
   {ex:1,t:'Prenez des photos',x:'Elles montrent le logement après votre passage. Pas besoin d’en prendre une maintenant.',el:'#addph'},
-  {ex:1,t:'Linge manquant',x:'Écrivez ici ce qui manque. La gestion le verra.',el:'#linge'},
+  {ex:1,t:'Linge manquant',x:'Écrivez ici ce qui manque. Le gestionnaire le verra.',el:'#linge'},
   {ex:1,t:'Terminez',x:'Touchez « Terminer le ménage ». S’il reste des points non cochés, l’appli demande de confirmer.',el:'#fin',agir:()=>closeSheet()},
-  {t:'Un problème ?',x:'Fuite, casse, vol : signalez-le ici, avec une photo. La gestion est prévenue.',el:'#inc'},
+  {t:'Un problème ?',x:'Fuite, casse, vol : signalez-le ici, avec une photo. Le gestionnaire est prévenu.',el:'#inc'},
   {t:'Soyez prévenu',x:AIDE_CLOCHE(),el:'#cloche'}],
  'Jardin et entretien':()=>[
   {t:'Vos interventions',x:'Le travail qu’on vous confie s’affiche ici. Touchez une intervention pour voir l’adresse, les consignes d’accès et ce qu’il faut faire.',el:'main [data-iopen],.pghead'},
   {t:'Sur place',x:'Dans l’intervention, touchez « Démarrer », prenez vos photos, écrivez un compte rendu, puis touchez « Terminer ». Tout est gardé, même sans réseau.',el:'main [data-iopen],.pghead'},
-  {t:'Un autre problème ?',x:'Signalez-le ici, avec une photo. La gestion est prévenue.',el:'#inc'},
+  {t:'Un autre problème ?',x:'Signalez-le ici, avec une photo. Le gestionnaire est prévenu.',el:'#inc'},
   {t:'Soyez prévenu',x:AIDE_CLOCHE(),el:'#cloche'}]};
 function ouvrirExo(){S.detail={id:EXO,statut:'Affecté',date:S.data.today,jour:'Exercice',logement:{nom:'Exercice',adresse:'12 rue de l’Exemple'},consignes:'Boîte à clés à gauche de la porte, code 0000 (exemple)',points:['Aérer les pièces','Changer les draps','Vider les poubelles'].map((texte,i)=>({id:'E'+i,texte,coche:false})),photos:0,photoIds:[],linge:''};S.view='detail';paintDetail()}
 async function lancerGuide(){const f=S.me&&GUIDES[S.me.role];if(!f||!S.data)return;S.guideVu=true;G={l:f(),i:0};render();etapeGuide(0);G.h=setInterval(suivreGuide,250);await DB.set('guide',1)}
@@ -831,7 +844,7 @@ async function reprendreAbonnement(){
   }catch(e){}}
 async function couperAbonnement(){try{const a=await abonnement();if(a)await a.unsubscribe()}catch(e){}}
 async function ecranNotifs(){
-  const quoi=S.me.role==='Gestion'?'un incident signalé ou deux réservations qui se chevauchent':S.me.role==='Ménage'?'un ménage confié, déplacé ou annulé':'une nouvelle intervention';
+  const quoi=gere()?'un incident signalé ou deux réservations qui se chevauchent':S.me.role==='Ménage'?'un ménage confié, déplacé ou annulé':'une nouvelle intervention';
   const intro=`<p>Votre téléphone vous prévient pour ${quoi}, même application fermée.</p>`;
   if(!pushPossible()){
     if(!IOS||navigator.standalone){feuille('Notifications',intro+'<div class="alert">Ce navigateur ne permet pas les notifications. Mettez le téléphone à jour, ou utilisez Chrome sur Android et Safari sur iPhone.</div>');return}

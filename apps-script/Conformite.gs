@@ -80,8 +80,7 @@ function conformite_() {
 /** Chaque alerte de conformité n'est notifiée qu'une fois. */
 function notifConformite_() {
   try {
-    var g = gestion_(); if (!g.length) return;
-    conformite_().forEach(function (v) { v.alertes.forEach(function (a) { notifier_(g, 'conf:' + v.id + ':' + a.cle, a.titre, nomLogement_(v.id) + ' : ' + a.texte, true); }); });
+    conformite_().forEach(function (v) { v.alertes.forEach(function (a) { notifier_(gestion_(v.id), 'conf:' + v.id + ':' + a.cle, a.titre, nomLogement_(v.id) + ' : ' + a.texte, true); }); });
   } catch (e) { console.error('conformité non notifiée : ' + e); }
 }
 
@@ -110,12 +109,12 @@ function setConformite_(me, p) {
   return { id: p.id };
 }
 /** Décompte d'une année, sans aucun nom de voyageur. */
-function exportConformite_(annee) {
+function exportConformite_(me, annee) {
   var an = +today_().substring(0, 4), a = Number(annee);
   if ([an - 1, an, an + 1].indexOf(a) < 0) throw new Error('Année non disponible');
   var par = {}, resas = table_('Reservations').rows.map(resaView_), lignes = [];
   confRows_().forEach(function (c) { par[c['ID logement']] = c; });
-  ref_('Logements').rows.forEach(function (l) {
+  logementsDe_(me).forEach(function (l) {
     var v = confVue_(l, par[l['ID']], resas), sej = sejours_(l['ID'], resas), hors = v.hors[a] || 0;
     var dans = sej.map(function (r) { return { r: r, n: nuitsAnnee_([r], a).length }; }).filter(function (x) { return x.n; }).sort(function (x, y) { return x.r.start < y.r.start ? -1 : 1; });
     lignes.push({ nom: l['Nom'], adresse: l['Adresse'] || '', numero: v.numero, occupant: v.occupant, usage: v.usage, plafond: v.plafond || '', total: nuitsAnnee_(sej, a).length + hors, hors: hors, accord: v.accord, bail: v.bail,

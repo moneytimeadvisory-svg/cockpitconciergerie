@@ -31,6 +31,7 @@ const ENTETES = {
   Interventions: ['ID', 'ID logement', 'Type', 'Description', 'Nb photos', 'ID agent', 'Statut', 'Urgence', 'ID tâche', 'Photos (ids Drive)', 'Signalé par'],
   Taches: ['ID', 'Titre', 'Échéance', 'ID responsable', 'Statut', 'ID logement (facultatif)', 'ID intervention', 'Priorité', 'Détails', 'Contact', 'Téléphone', 'E-mail', 'Créée par', 'Créée le'],
   Commentaires: ['ID', 'ID tâche', 'Date', 'Auteur', 'Texte'],
+  Proprietaires: ['ID', 'Nom', 'Contact', 'Mode de relevé'],
   Codes: ['ID personne', 'Nom', 'Rôle', 'Empreinte du code (SHA-256)', 'Actif', 'Créé le', 'Révoqué le', 'E-mail'],
   Journal: ['Horodatage', 'ID personne', 'Action', 'Onglet', 'ID de la ligne', 'Détail'],
   OpsTraitees: ['ID', 'Date', 'Personne', 'Action'], Parametres: [['']]
@@ -40,7 +41,8 @@ const ENTETES = {
 function monter({ logements = [], maintenant = '2027-01-10T10:00:00+01:00' } = {}) {
   const f = {}, etat = { flux: {}, mails: [], push: [], codePush: 201, props: {}, now: new Date(maintenant).getTime(), f };
   Object.keys(ENTETES).forEach(n => { f[n] = feuille(n, [ENTETES[n].flat()]); });
-  logements.forEach(l => f.Logements.appendRow([l.id, l.nom || l.id, 'adresse', 'T2', 'P-1', '', l.liens || '', '', 5, l.synchro || '', '', '']));
+  logements.forEach(l => f.Logements.appendRow([l.id, l.nom || l.id, 'adresse', 'T2', 'P-001', '', l.liens || '', '', 5, l.synchro || '', '', '']));
+  f.Proprietaires.appendRow(['P-001', 'M. Test', '', '']);
   [['U-1', 'Gérant', 'Gestion'], ['U-2', 'Agent', 'Ménage']].forEach(p => f.Codes.appendRow([p[0], p[1], p[2], '', 'Oui', '', '', p[0] === 'U-1' ? 'gerant@exemple.fr' : '']));
   class D extends Date { constructor(...a) { a.length ? super(...a) : super(etat.now); } static now() { return etat.now; } }
   const cache = {}, classeur = { getSheetByName: n => f[n] || null, insertSheet: n => (f[n] = feuille(n, [])) };

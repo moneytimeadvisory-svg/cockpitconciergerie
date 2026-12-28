@@ -29,8 +29,9 @@ function notifier_(ids, cle, titre, texte, uneFois) {
     });
   } catch (e) { console.error('notification non préparée : ' + e); }
 }
-function gestion_(sauf) {
-  return table_('Codes').rows.filter(function (c) { return c['Rôle'] === 'Gestion' && c['Actif'] === 'Oui' && c['ID personne'] !== sauf; }).map(function (c) { return c['ID personne']; });
+/** Qui prévenir pour un logement : le gestionnaire principal, et les gestionnaires à qui ce logement est confié. */
+function gestion_(logement, sauf) {
+  return ref_('Codes').rows.filter(function (c) { return c['Actif'] === 'Oui' && c['ID personne'] !== sauf && voit_(moi_(c), logement); }).map(function (c) { return c['ID personne']; });
 }
 function jourCourt_(d) { return JOURS_[dateOf_(d).getDay()] + ' ' + d.substring(8, 10) + '/' + d.substring(5, 7); }
 function nomLogement_(id) { return (logementOf_(id) || {})['Nom'] || id; }
@@ -47,11 +48,10 @@ function notifResa_(resId, titre) {
 }
 function notifConflits_() {
   try {
-    var g = gestion_(); if (!g.length) return;
     var info = {}; table_('Reservations').rows.forEach(function (r) { info[r['ID']] = r; });
     alerts().overlaps.forEach(function (p) {
       var a = info[p[0]], b = info[p[1]];
-      notifier_(g, 'conflit:' + p.slice().sort().join('/'), 'Deux réservations se chevauchent', nomLogement_(a['ID logement']) + ' : ' + a['Canal'] + ' et ' + b['Canal'] + ', ' + jourCourt_(day_(a['Arrivée'])), true);
+      notifier_(gestion_(a['ID logement']), 'conflit:' + p.slice().sort().join('/'), 'Deux réservations se chevauchent', nomLogement_(a['ID logement']) + ' : ' + a['Canal'] + ' et ' + b['Canal'] + ', ' + jourCourt_(day_(a['Arrivée'])), true);
     });
   } catch (e) { console.error('conflits non notifiés : ' + e); }
 }
