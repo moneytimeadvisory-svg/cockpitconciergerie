@@ -70,22 +70,24 @@ function requireRole_(personId, roles) {
 
 // ---------- Formules des lignes ajoutées ----------
 // Les plages vont jusqu'au bas de l'onglet : aucune limite de nombre de réservations.
+/** Un classeur en français refuse la virgule entre arguments ; le point-virgule est accepté dans toutes les langues. */
+function formula_(t, row, col, f) { t.sh.getRange(row, col).setFormula(f.replace(/"[^"]*"|,/g, function (m) { return m === ',' ? ';' : m; })); }
 function reservationFormulas_(t, row) {
   var L = function (h) { return colLetter_(t, h); };
   var B = L('ID logement'), C = L('Arrivée'), D = L('Départ'), S = L('Statut'), K = L('Canal'), O = L('Source');
   var col = function (x) { return '$' + x + '$2:$' + x; };
   var base = col(B) + ',' + B + row + ',' + col(S) + ',"Active",' + col(C) + ',"<"&' + D + row + ',' + col(D) + ',">"&' + C + row;
-  t.sh.getRange(row, t.h.indexOf('Chevauchements') + 1).setFormula('=IF(OR(' + S + row + '<>"Active",AND(' + K + row + '="Blocage",' + O + row + '="iCal")),0,COUNTIFS(' + base +
+  formula_(t, row, t.h.indexOf('Chevauchements') + 1, '=IF(OR(' + S + row + '<>"Active",AND(' + K + row + '="Blocage",' + O + row + '="iCal")),0,COUNTIFS(' + base +
     ')-COUNTIFS(' + base + ',' + col(K) + ',"Blocage",' + col(O) + ',"iCal")-1)');
-  t.sh.getRange(row, t.h.indexOf('Alerte') + 1).setFormula('=IF(' + L('Chevauchements') + row + '>0,"CHEVAUCHEMENT","")');
+  formula_(t, row, t.h.indexOf('Alerte') + 1, '=IF(' + L('Chevauchements') + row + '>0,"CHEVAUCHEMENT","")');
 }
 function menageFormulas_(t, row) {
   var L = function (h) { return colLetter_(t, h); }, r = table_('Reservations'), D = colLetter_(r, 'Départ'), A = colLetter_(r, 'ID');
-  t.sh.getRange(row, t.h.indexOf('Date (suit la réservation)') + 1).setFormula(
+  formula_(t, row, t.h.indexOf('Date (suit la réservation)') + 1, 
     '=INDEX(Reservations!$' + D + '$2:$' + D + ',MATCH(' + L('ID réservation') + row + ',Reservations!$' + A + '$2:$' + A + ',0))');
-  t.sh.getRange(row, t.h.indexOf('Jour (déduit)') + 1).setFormula(
+  formula_(t, row, t.h.indexOf('Jour (déduit)') + 1, 
     '=CHOOSE(WEEKDAY(' + L('Date (suit la réservation)') + row + ',2),"lundi","mardi","mercredi","jeudi","vendredi","samedi","dimanche")');
-  t.sh.getRange(row, t.h.indexOf('Alerte') + 1).setFormula(
+  formula_(t, row, t.h.indexOf('Alerte') + 1, 
     '=IF(' + L('Statut') + row + '="À affecter","MÉNAGE NON AFFECTÉ","")');
 }
 /** À lancer une fois après la mise à jour : remplace les anciennes formules, limitées à 200 lignes. */

@@ -83,3 +83,8 @@ test('un agent n’a accès à aucune de ces saisies', () => {
   for (const a of ['addReservation', 'setReservation', 'cancelReservation', 'addLogement', 'setLogement', 'setLiens', 'addPersonne', 'setPersonne', 'newCode', 'revokePersonne'])
     assert.throws(() => m.appel('U-2', a, resa({ id: 'U-2', nom: 'x', role: 'Ménage' })), /Accès refusé/, a);
 });
+test('formules : séparateur « ; », le seul accepté par un classeur en français', () => {
+  const m = un(); g(m, 'addReservation', resa()); m.ctx.repairFormulas();
+  const f = [...Object.values(m.f.Reservations.formules), ...Object.values(m.f.Menages.formules)]; assert.equal(f.length, 5);
+  for (const x of f) { assert.ok(!x.replace(/"[^"]*"/g, '').includes(','), x); assert.ok(x.includes(';')); }
+});
