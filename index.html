@@ -49,6 +49,10 @@ textarea,.field{width:100%;padding:12px;border-radius:12px;border:1px solid var(
 textarea{min-height:90px}
 .foot{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:10px 14px;display:flex;gap:10px;z-index:21}
 .foot .btn{flex:1}
+.halo{position:fixed;z-index:39;border-radius:12px;pointer-events:none;box-shadow:0 0 0 3px var(--orange),0 0 0 9999px rgba(16,48,58,.5);transition:all .2s}
+.guide{position:fixed;left:12px;right:12px;max-width:460px;margin:0 auto;z-index:40;background:#fff;border-radius:16px;padding:14px 16px;box-shadow:0 8px 30px rgba(0,0,0,.3)}.guide.bas{bottom:12px}.guide.haut{top:12px}
+.guide b{display:block;font-size:17px;margin:2px 0 4px}.guide p{margin:0 0 10px;font-size:15px;line-height:1.4}.guide .ok{color:var(--green);font-weight:700}.guide .rb .btn{width:auto;flex:1 1 90px}.revoir{max-width:1100px;margin:0 auto;padding:4px 14px 96px;text-align:center}.revoir .btn{width:auto}
+@media(prefers-reduced-motion:reduce){.halo{transition:none}}
 .toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:10px 16px;border-radius:12px;z-index:50;max-width:90%}
 .calnav{display:flex;gap:8px;margin:4px 0 8px}.calwrap{overflow-x:auto}.cal{border-collapse:collapse;font-size:12px}.cal th,.cal td{border:1px solid var(--line);min-width:34px;height:34px;text-align:center;padding:0}.cal th.lg{position:sticky;left:0;background:#fff;min-width:110px;text-align:left;padding:0 8px;cursor:pointer;z-index:1}.cal td.oc{background:#9ec5d0}.cal td.cx{background:#d96b5f}.cal td.ar{box-shadow:inset 3px 0 0 var(--navy)}.cal th.tdy{background:var(--navy);color:#fff}.cal small{display:block;font-weight:400}.cal i{font-style:normal;font-weight:700;color:var(--navy)}
 .grid{display:grid;grid-template-columns:1fr;gap:0}
@@ -153,6 +157,7 @@ const S={token:null,me:null,view:'list',data:null,detail:null,pending:0,online:n
 
 /* File d'attente : toute écriture passe par ici. Rien n'est perdu sans réseau ; chaque opération est rejouée avec le même opId (dédoublonnée côté serveur). */
 async function enqueue(action,payload){
+  if(payload&&payload.id===EXO)return;      // ménage d'exercice du guide : rien ne part au serveur
   const op={opId:uuid(),action,payload,by:S.me.id,at:Date.now()};
   await DB.add(op); await refreshPending(); flush(); arrierePlan(); return op;
 }
@@ -195,7 +200,7 @@ function pickPhoto(){return new Promise(ok=>{const i=document.createElement('inp
   i.onchange=async()=>{if(!i.files[0])return ok(null);try{ok(await compress(i.files[0]))}catch(e){toast(e.message);ok(null)}};i.click()})}
 
 /* ===== Connexion ===== */
-async function logout(){S.token=null;S.me=null;S.data=null;S.detail=null;S.localPhotos={};S.tab='Calendrier';S.filter='Tous';await effacerLocal();const s=$('#sheet');if(s)s.remove();render()}
+async function logout(){S.token=null;S.me=null;S.data=null;S.detail=null;S.localPhotos={};S.tab='Calendrier';S.filter='Tous';S.guideVu=undefined;await finGuide(true);await effacerLocal();const s=$('#sheet');if(s)s.remove();render()}
 /* À la déconnexion, listes et consignes d'accès quittent le téléphone. Les saisies non envoyées restent en file. */
 async function effacerLocal(){const u=await DB.get('lastUser');await DB.clearKv();if(u)await DB.set('lastUser',u);couperAbonnement()}
 const lienDans=t=>(/#e=([0-9a-f]{64})/.exec(t||'')||[])[1]||null;
@@ -239,6 +244,7 @@ async function loadList(silent){
   const action=S.me.role==='Gestion'?'listMenages':S.me.role==='Ménage'?'myMenages':S.me.role==='Jardin et entretien'?'myInterventions':null;
   if(!action){S.data={menages:[],today:'',logements:[]};render();return}
   if(!S.data){const c=await DB.get('cache');if(c&&c.role===S.me.role&&!S.data){S.data=Object.assign(c.data,{today:jourLocal()});if(S.view==='list')render()}}      // la dernière liste s'affiche tout de suite
+  if(S.guideVu===undefined)S.guideVu=!!(await DB.get('guide'));
   const t=S.token;
   try{const r=await server('api',t,{action,payload:{}});if(S.token!==t)return;
     if(r.ok&&silent&&S.data&&S.pending>0){S.online=true;paintNet();return}   // une saisie attend : la liste sera relue après son envoi
@@ -262,7 +268,8 @@ function render(){
   else if(S.me.role==='Jardin et entretien')body=jardinList();
   else body=`<main><h2>Bonjour ${esc(S.me.nom)}</h2></main>`;
   const fab=(S.me.role==='Ménage'||S.me.role==='Jardin et entretien')?`<button class="btn or fab" id="inc">Signaler un incident</button>`:'';
-  app.innerHTML=`<div class="hdw">${bar}${S.me.role==='Gestion'?navHtml():''}</div>`+(S.proposer?`<div class="propose"><span>Être prévenu ${S.me.role==='Gestion'?'d’un incident ou d’un conflit de dates':'quand un travail vous est confié'} ?</span><button class="btn or" id="n-oui">Activer</button><button class="btn ghost" id="n-non">Plus tard</button></div>`:'')+body+fab;
+  app.innerHTML=`<div class="hdw">${bar}${S.me.role==='Gestion'?navHtml():''}</div>`+(S.data&&S.guideVu===false&&!G?`<div class="propose"><span><b>Premiers pas</b><br>Un guide vous montre l’essentiel, étape par étape, en ${S.me.role==='Gestion'?'3':'2'} minutes.</span><button class="btn or" id="g-oui">Commencer</button><button class="btn ghost" id="g-non">Plus tard</button></div>`:S.proposer&&!G?`<div class="propose"><span>Être prévenu ${S.me.role==='Gestion'?'d’un incident ou d’un conflit de dates':'quand un travail vous est confié'} ?</span><button class="btn or" id="n-oui">Activer</button><button class="btn ghost" id="n-non">Plus tard</button></div>`:'')+body+(S.data&&!G?'<div class="revoir"><button class="btn ghost" id="g-go">Guide pas à pas</button></div>':'')+fab;
+  ['g-oui','g-go'].forEach(i=>{if($('#'+i))$('#'+i).onclick=()=>lancerGuide()});if($('#g-non'))$('#g-non').onclick=()=>finGuide();
   $('#cloche').onclick=ecranNotifs;if($('#n-oui'))$('#n-oui').onclick=ecranNotifs;if($('#n-non'))$('#n-non').onclick=async()=>{S.proposer=false;await DB.set('plusTard',1);render()};
   {const nv=document.querySelector('.mainnav'),on=nv&&nv.querySelector('.on');if(on)nv.scrollLeft=on.offsetLeft-(nv.clientWidth-on.clientWidth)/2};
   $('#out').onclick=()=>{if(confirme($('#out'),'Confirmer ?'))quitter()};if($('#inc'))$('#inc').onclick=()=>openIncident();
@@ -730,6 +737,60 @@ function paintIntervention(){
   if($('#fin'))$('#fin').onclick=async()=>{await enqueue('finishIntervention',{id:d.id,note:($('#inote')||{}).value||''});
     S.data.interventions=S.data.interventions.filter(x=>x.id!==d.id);await DB.set('cache',{role:S.me.role,data:S.data});await flush();toast('Intervention terminée');const sh=$('#sheet');if(sh)sh.remove();S.view='list';S.detail=null;render()}
 }
+
+/* ===== Guide pas à pas : montre les vrais boutons, un par un. L'équipe s'entraîne sur un ménage d'exercice, jamais envoyé. ===== */
+const EXO='EXERCICE';let G=null;
+const onglet=t=>()=>{if(S.tab!==t){S.tab=t;render()}},lgts=()=>((S.data||{}).plan||{}).logements||[],AIDE_CLOCHE=()=>IOS&&!navigator.standalone?'Touchez la cloche. Sur iPhone, l’appli doit d’abord être posée sur l’écran d’accueil : les étapes s’affichent.':'Touchez la cloche, puis « Activer les notifications ».';
+const GUIDES={
+ 'Gestion':()=>[
+  {t:'Vos logements',x:'Commencez ici : ajoutez chaque logement avec son adresse et ses consignes d’accès.',va:onglet('Logements'),el:'[data-newlog]',fait:()=>lgts().length>0},
+  {t:'Reliez Airbnb et Booking',x:'Ouvrez un logement, touchez « Modifier la fiche et les calendriers », puis collez le lien du calendrier. Les réservations arrivent ensuite toutes seules.',va:onglet('Logements'),el:'main [data-lopen],[data-newlog]',fait:()=>lgts().some(l=>(l.liens||[]).length)},
+  {t:'Le calendrier',x:'Touchez un jour libre pour ajouter une réservation, un jour occupé pour l’ouvrir. Le rouge signale deux réservations en même temps.',va:onglet('Calendrier'),el:'.calwrap'},
+  {t:'Votre équipe',x:'Ajoutez une personne et envoyez-lui son lien de connexion. Elle ne voit que son travail.',va:onglet('Personnes'),el:'[data-newpers]',fait:()=>(S.data.personnes||[]).some(x=>x.terrain&&x.actif)},
+  {t:'Les ménages',x:'Chaque réservation prépare un ménage au départ. Choisissez qui s’en occupe avec « Affecter… ».',va:()=>{S.filter='Tous';S.tab='Ménages';render()},el:'[data-assign],.kpis'},
+  {t:'La conformité',x:'Ouvrez un logement, puis « Compléter la conformité » : jours loués, numéro d’enregistrement et bail. Le décompte pour la mairie est sous la liste.',va:onglet('Logements'),el:'main [data-lopen],[data-newlog]',fait:()=>{const c=S.data.conformite||[];return c.length>0&&c.every(v=>v.rempli)}},
+  {t:'Chaque matin',x:'« Ma journée » réunit les arrivées, les départs, les ménages du jour et les alertes à traiter.',va:onglet('Ma journée'),el:'.kpis'},
+  {t:'Soyez prévenu',x:AIDE_CLOCHE(),el:'#cloche'}],
+ 'Ménage':()=>[
+  {t:'Vos ménages',x:'Les ménages qu’on vous confie s’affichent ici. Touchez-en un pour l’ouvrir. Essayons avec un exercice : rien ne sera envoyé.',el:'main [data-open],.pghead'},
+  {ex:1,t:'Comment entrer',x:'L’adresse et les consignes d’accès sont en haut de la fiche.',el:'#sheet .body .card:nth-of-type(2)'},
+  {ex:1,t:'Démarrez',x:'En arrivant, touchez « Démarrer le ménage ».',el:'#start',agir:()=>$('#start').click(),ok:()=>S.detail.statut!=='Affecté'},
+  {ex:1,t:'Cochez au fur et à mesure',x:'Touchez un point dès qu’il est fait. Tout est gardé, même sans réseau.',el:'#sheet .check',agir:()=>$('#sheet [data-pt]').click(),ok:()=>S.detail.points.some(p=>p.coche)},
+  {ex:1,t:'Prenez des photos',x:'Elles montrent le logement après votre passage. Pas besoin d’en prendre une maintenant.',el:'#addph'},
+  {ex:1,t:'Linge manquant',x:'Écrivez ici ce qui manque. La gestion le verra.',el:'#linge'},
+  {ex:1,t:'Terminez',x:'Touchez « Terminer le ménage ». S’il reste des points non cochés, l’appli demande de confirmer.',el:'#fin',agir:()=>closeSheet()},
+  {t:'Un problème ?',x:'Fuite, casse, vol : signalez-le ici, avec une photo. La gestion est prévenue.',el:'#inc'},
+  {t:'Soyez prévenu',x:AIDE_CLOCHE(),el:'#cloche'}],
+ 'Jardin et entretien':()=>[
+  {t:'Vos interventions',x:'Le travail qu’on vous confie s’affiche ici. Touchez une intervention pour voir l’adresse, les consignes d’accès et ce qu’il faut faire.',el:'main [data-iopen],.pghead'},
+  {t:'Sur place',x:'Dans l’intervention, touchez « Démarrer », prenez vos photos, écrivez un compte rendu, puis touchez « Terminer ». Tout est gardé, même sans réseau.',el:'main [data-iopen],.pghead'},
+  {t:'Un autre problème ?',x:'Signalez-le ici, avec une photo. La gestion est prévenue.',el:'#inc'},
+  {t:'Soyez prévenu',x:AIDE_CLOCHE(),el:'#cloche'}]};
+function ouvrirExo(){S.detail={id:EXO,statut:'Affecté',date:S.data.today,jour:'Exercice',logement:{nom:'Exercice',adresse:'12 rue de l’Exemple'},consignes:'Boîte à clés à gauche de la porte, code 0000 (exemple)',points:['Aérer les pièces','Changer les draps','Vider les poubelles'].map((texte,i)=>({id:'E'+i,texte,coche:false})),photos:0,photoIds:[],linge:''};S.view='detail';paintDetail()}
+async function lancerGuide(){const f=S.me&&GUIDES[S.me.role];if(!f||!S.data)return;S.guideVu=true;G={l:f(),i:0};render();etapeGuide(0);G.h=setInterval(suivreGuide,250);await DB.set('guide',1)}
+/* Premier choix d'abord ; les suivants servent quand la page est encore vide. */
+const cibleGuide=e=>{for(const q of e.el.split(',')){const c=document.querySelector(q);if(c)return c}return null};
+function etapeGuide(i){
+  if(!G)return;const e=G.l[i];if(!e){finGuide();toast('Guide terminé. Vous le retrouvez en bas de chaque page.',4000);return}
+  G.i=i;if(e.ex&&!(S.detail&&S.detail.id===EXO))ouvrirExo();else if(!e.ex&&S.detail&&S.detail.id===EXO)closeSheet();
+  if(e.va)e.va();G.agi=false;const c=cibleGuide(e);if(c)c.scrollIntoView({block:'center'});
+  let b=$('#guide');if(!b){document.body.insertAdjacentHTML('beforeend','<div class="halo" id="halo"></div><div class="guide bas" id="guide" role="dialog" aria-label="Guide pas à pas"></div>');b=$('#guide')}
+  b.innerHTML=`<div class="mute" aria-live="polite">Étape ${i+1} sur ${G.l.length}${e.fait&&e.fait()?' · <span class="ok">✓ déjà fait</span>':''}</div><b>${esc(e.t)}</b><p>${esc(e.x)}</p><div class="rb"><button class="btn ghost" id="g-fin">Arrêter</button>${i?'<button class="btn ghost" id="g-prec">Retour</button>':''}<button class="btn or" id="g-suiv">${i===G.l.length-1?'Terminer':'Suivant'}</button></div>`;
+  $('#g-fin').onclick=()=>finGuide();if($('#g-prec'))$('#g-prec').onclick=()=>etapeGuide(i-1);
+  $('#g-suiv').onclick=()=>{if(e.agir&&!(e.ok&&e.ok()))e.agir();etapeGuide(i+1)};suivreGuide()}
+/* Suit l'écran réel : la bulle s'efface pendant une saisie, et l'exercice avance quand le geste est fait. */
+function suivreGuide(){
+  if(!G)return;const e=G.l[G.i],b=$('#guide'),h=$('#halo'),exo=S.detail&&S.detail.id===EXO;if(!b||!h)return;
+  if(e.ex&&!exo){etapeGuide(G.l.findIndex((x,i)=>i>G.i&&!x.ex));return}      // exercice terminé ou fermé
+  if(e.ok&&e.ok()&&!G.agi){G.agi=true;const i=G.i;setTimeout(()=>{if(G&&G.i===i)etapeGuide(i+1)},500)}
+  const cache=!e.ex&&!!$('#sheet');b.style.display=h.style.display=cache?'none':'';if(cache)return;
+  const c=cibleGuide(e),q=c&&c.getBoundingClientRect();if(!q||!q.width){h.style.display='none';return}
+  const m=5;Object.assign(h.style,{left:Math.max(3,q.left-m)+'px',top:q.top-m+'px',width:Math.min(innerWidth-6,q.width+2*m)+'px',height:q.height+2*m+'px'});
+  const haut=innerHeight-q.bottom<b.offsetHeight+24&&q.top>innerHeight-q.bottom;b.classList.toggle('haut',haut);b.classList.toggle('bas',!haut)}
+async function finGuide(muet){
+  const g=G;G=null;if(g)clearInterval(g.h);['#guide','#halo'].forEach(x=>{const e=$(x);if(e)e.remove()});
+  if(S.localPhotos)delete S.localPhotos[EXO];if(S.detail&&S.detail.id===EXO){const s=$('#sheet');if(s)s.remove();S.view='list';S.detail=null}
+  if(muet)return;S.guideVu=true;await DB.del('d:'+EXO);await DB.set('guide',1);if(S.me&&S.view==='list')render()}
 
 /* ===== Incident : logement, photo, description (3 gestes) ===== */
 function openIncident(){

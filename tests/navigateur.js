@@ -85,7 +85,7 @@ const serveur = () => lancer(process.execPath, [path.join(__dirname, 'serveur-lo
   // iPhone dans Safari : pas de notification tant que l'application n'est pas posée sur l'écran d'accueil.
   await cdp('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1' }, page);
   await cdp('Page.addScriptToEvaluateOnNewDocument', { source: 'delete window.PushManager' }, page); await aller(U, 1800);
-  ok('iPhone : proposition affichée', await js(`return !!$('#n-oui')`)); await photo('iphone-accueil'); await js(`$('#n-oui').click()`); await W(300); await photo('iphone-guide');
+  await js(`if($('#g-non'))$('#g-non').click()`); await W(300); ok('iPhone : proposition affichée', await js(`return !!$('#n-oui')`)); await photo('iphone-accueil'); await js(`$('#n-oui').click()`); await W(300); await photo('iphone-guide');
   await js(`$('#n-lien').click()`); await W(900); const mien = await js(`return navigator.clipboard.readText().catch(()=>$('#n-txt').value).then(x=>x||$('#n-txt').value)`);
   ok('iPhone : lien pour la nouvelle icône', /#e=[0-9a-f]{64}$/.test(mien || ''), await js(`return $('#n-lien').textContent`));
   ok('aucune erreur dans la page', !erreurs.length, erreurs);
