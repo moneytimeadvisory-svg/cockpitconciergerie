@@ -183,6 +183,7 @@ var READS = {
       .map(function (m) { return menageView_(m, true); });
     return { today: today_(), menages: list, fiches: fiches, logements: myLogements_(me) };
   },
+  exportConformite: function (me, p) { need_(me, ['Gestion']); return exportConformite_(p.annee); },
   /** actif = l'appareil est encore inscrit ici. Sinon l'application se réinscrit d'elle-même. */
   clePush: function (me) {
     var cle = PropertiesService.getScriptProperties().getProperty('PUSH_PUBLIQUE'), r = cle ? { cle: cle } : verrou_(function () { return { cle: clesPush_().pub }; });
@@ -202,7 +203,7 @@ var READS = {
       .map(function (c) { return { id: c['ID personne'], nom: c['Nom'] }; });
     var list = menages_().rows.filter(function (m) { return m['Statut'] !== 'Annulé'; }).map(function (m) { return menageView_(m, false); })
       .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
-    return { today: today_(), menages: list, agents: agents, alertes: alerts(), logements: allLogements_(), work: work_(), plan: planning_(), personnes: personnes_(me) };
+    return { today: today_(), menages: list, agents: agents, alertes: alerts(), logements: allLogements_(), work: work_(), plan: planning_(), personnes: personnes_(me), conformite: conformite_() };
   },
   /** Intervenant (Jardin et entretien) : ses interventions non closes, avec adresse et consignes d'accès. */
   myInterventions: function (me) {
@@ -397,6 +398,7 @@ var WRITES = {
     journal_(me.id, 'logement_modifie', 'Logements', p.id, keys.join(', '));
     return { id: p.id };
   },
+  setConformite: function (me, p) { need_(me, ['Gestion']); return setConformite_(me, p); },
   /** Liens de calendrier : secrets, donc jamais renvoyés à l'application ni recopiés dans le journal. Lus aussitôt pour confirmer qu'ils marchent. */
   setLiens: function (me, p) {
     need_(me, ['Gestion']);

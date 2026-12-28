@@ -53,6 +53,7 @@ textarea{min-height:90px}
 .calnav{display:flex;gap:8px;margin:4px 0 8px}.calwrap{overflow-x:auto}.cal{border-collapse:collapse;font-size:12px}.cal th,.cal td{border:1px solid var(--line);min-width:34px;height:34px;text-align:center;padding:0}.cal th.lg{position:sticky;left:0;background:#fff;min-width:110px;text-align:left;padding:0 8px;cursor:pointer;z-index:1}.cal td.oc{background:#9ec5d0}.cal td.cx{background:#d96b5f}.cal td.ar{box-shadow:inset 3px 0 0 var(--navy)}.cal th.tdy{background:var(--navy);color:#fff}.cal small{display:block;font-weight:400}.cal i{font-style:normal;font-weight:700;color:var(--navy)}
 .grid{display:grid;grid-template-columns:1fr;gap:0}
 @media(min-width:760px){.grid{grid-template-columns:1fr 1fr;column-gap:12px}}
+.cl{display:flex;justify-content:space-between;gap:12px;padding:6px 0 0;font-size:14px}.cl>span:last-child{text-align:right;overflow-wrap:anywhere}.fld .mute{font-weight:400}.jauge{height:8px;border-radius:9px;background:#dfe6e6;margin:8px 0;overflow:hidden}.jauge i{display:block;height:100%}
 .alert{border-left:4px solid var(--red);background:#fff;border-radius:10px;padding:10px 12px;margin:6px 0}
 .hide{display:none!important}.cal td[data-jour]{cursor:pointer}
 
@@ -333,6 +334,7 @@ function bindGestion(){
   document.querySelectorAll('[data-tab]').forEach(e=>e.onclick=()=>{S.tab=e.dataset.tab;S._fresh=1;render()});
   document.querySelectorAll('[data-tab-go]').forEach(e=>e.onclick=()=>{S.tab=e.dataset.tabGo;S._fresh=1;render()});
   document.querySelectorAll('[data-cal]').forEach(e=>e.onclick=()=>{S.cal=e.dataset.cal==='0'?0:(S.cal||0)+Number(e.dataset.cal);render()});
+  document.querySelectorAll('[data-export]').forEach(e=>e.onclick=()=>decompte(+S.data.today.slice(0,4)));
   document.querySelectorAll('[data-lopen]').forEach(e=>e.onclick=()=>openLogement(e.dataset.lopen));
   document.querySelectorAll('[data-filter]').forEach(e=>e.onclick=()=>{S.filter=e.dataset.filter;render()});
   document.querySelectorAll('[data-assign]').forEach(e=>e.onchange=async()=>{
@@ -372,7 +374,7 @@ function bindGestion(){
 const TABS=['Calendrier','Ma journée','Ménages','Logements','Personnes','Interventions','Tâches','Alertes'],T_PR=['Haute','Normale','Basse'];
 function navHtml(){const d=S.data;let n={};if(d){const w=d.work||{},a=d.alertes||{},t=d.today;
   n={'Ménages':d.menages.filter(m=>m.statut==='À affecter').length,'Interventions':(w.interventions||[]).filter(i=>i.statut!=='Clôturée'&&i.urgence==='Haute').length,
-     'Tâches':(w.taches||[]).filter(k=>k.statut!=='Faite'&&k.echeance&&k.echeance<=t).length,'Alertes':(a.overlaps||[]).length+(a.staleSyncs||[]).length+(a.unassignedMenages||[]).length}}
+     'Tâches':(w.taches||[]).filter(k=>k.statut!=='Faite'&&k.echeance&&k.echeance<=t).length,'Alertes':(a.overlaps||[]).length+(a.staleSyncs||[]).length+(a.unassignedMenages||[]).length+confAlertes(d).length}}
   return '<nav class="mainnav">'+TABS.map(x=>`<button data-tab="${x}" class="${S.tab===x?'on':''}">${x}${n[x]?` <span class="cnt new">${n[x]}</span>`:''}</button>`).join('')+'</nav>'}
 
 /* ===== Fiche tâche (formulaire complet + commentaires) ===== */
@@ -511,7 +513,8 @@ function paire(d,p){const r=((d.plan||{}).resas||[]).find(x=>p.includes(x.id));r
 function synchroTexte(s){const c=s.canal?' ('+s.canal+')':'';return s.etat==='jamais'?['Calendrier jamais lu',c+' : vérifiez le lien']:s.etat==='vide'?['Calendrier vide',c+' : réservations conservées 24 h, vérifiez sur la plateforme']:['Synchro en panne',c+' depuis '+s.heures+' h']}
 function alertesListe(d){const a=d.alertes||{};
   return (a.overlaps||[]).map(p=>`<div class="alert"><b>Chevauchement</b> ${esc(paire(d,p)+sejour(d,p[0])+' et '+sejour(d,p[1]))}</div>`)
-    .concat((a.staleSyncs||[]).map(s=>{const t=synchroTexte(s);return `<div class="alert"><b>${t[0]}</b> ${esc(nomLogement(d,s.logement)+t[1])}</div>`}))}
+    .concat((a.staleSyncs||[]).map(s=>{const t=synchroTexte(s);return `<div class="alert"><b>${t[0]}</b> ${esc(nomLogement(d,s.logement)+t[1])}</div>`})).concat(confAlertes(d).map(x=>`<div class="alert" data-lopen="${esc(x.id)}" role="button" tabindex="0"><b>${esc(x.titre)}</b> ${esc(nomLogement(d,x.id)+' : '+x.texte)}</div>`))}
+function confAlertes(d){return (d.conformite||[]).flatMap(v=>v.alertes.map(a=>({id:v.id,titre:a.titre,texte:a.texte})))}
 /* Mêmes dates sur deux plateformes : information à vérifier, hors compteur d'alertes. */
 function doublonsListe(d){return ((d.alertes||{}).doublons||[]).map(p=>{const r=((d.plan||{}).resas||[]).find(x=>p.includes(x.id));
   return r?`<div class="card static"><div class="grow"><b>À vérifier : mêmes dates sur deux plateformes</b><span class="mute">${esc(nomLogement(d,r.logement)+', du '+fmtDate(r.start)+' au '+fmtDate(r.end)+' ('+r.canal+'). Une plateforme recopie souvent la réservation de l’autre. Si ce sont deux voyageurs différents, annulez-en une.')}</span></div></div>`:''})}
@@ -523,7 +526,7 @@ function calendrierHtml(d){
       return `<td data-jour="${x}" data-jl="${esc(l.id)}" class="${c.filter(r=>!r.bloc).length>1?'cx':c.length?'oc':''}${ar?' ar':''}">${m?'<i>M</i>':''}</td>`}).join('')+'</tr>'}).join('');
   return pgHead('Conciergerie · 14 jours','Calendrier','<button class="btn or" data-newresa="">+ Réservation</button>')+`<div class="calnav"><button class="tab" data-cal="-7">‹ 7 j</button><button class="tab" data-cal="0">Aujourd'hui</button><button class="tab" data-cal="7">7 j ›</button></div><div class="calwrap"><table class="cal"><tr><th class="lg"></th>${head}</tr>${rows}</table></div><p class="mute">Bande bleue : logement occupé · M : ménage · rouge : chevauchement · trait foncé : arrivée<br>Touchez un jour libre pour ajouter une réservation, un jour occupé pour l'ouvrir.</p>`}
 function logementsHtml(d){const p=d.plan||{logements:[]},st=((d.alertes||{}).staleSyncs||[]).map(s=>s.logement);
-  return pgHead('Conciergerie · '+p.logements.length+' logements','Logements','<button class="btn or" data-newlog>+ Logement</button>')+(p.logements.length?'<div class="tlist">'+p.logements.map(l=>rowH(st.includes(l.id)?'late':'soon',`data-lopen="${esc(l.id)}"`,esc(l.nom),esc(l.type)+' · '+esc(l.adresse),st.includes(l.id)?'<span class="pill p-red">Synchro à vérifier</span>':'')).join('')+'</div>':'<div class="empty">Aucun logement.</div>')}
+  return pgHead('Conciergerie · '+p.logements.length+' logements','Logements','<button class="btn or" data-newlog>+ Logement</button>')+(p.logements.length?'<div class="tlist">'+p.logements.map(l=>rowH(st.includes(l.id)?'late':'soon',`data-lopen="${esc(l.id)}"`,esc(l.nom),esc(l.type)+' · '+esc(l.adresse),st.includes(l.id)?'<span class="pill p-red">Synchro à vérifier</span>':'')).join('')+'</div>'+(d.conformite?'<button class="btn ghost" data-export style="margin-top:12px">Décompte des jours loués</button>':''):'<div class="empty">Aucun logement.</div>')}
 function openLogement(id){const l=((S.data.plan||{}).logements||[]).find(x=>x.id===id);if(!l)return;S.detail=l;S.view='detail';paintLogement()}
 function paintLogement(){
   const d=S.data,l=S.detail,p=d.plan||{resas:[]},t=d.today;
@@ -536,6 +539,7 @@ function paintLogement(){
   <div class="body"><div class="card static"><div class="grow"><b>${esc(l.type)}</b><span class="mute">Propriétaire ${esc(l.proprio||'—')} · ${l.ical?(l.synchro?'iCal synchronisé le '+esc(l.synchro):'iCal jamais synchronisé'):'pas de lien iCal'}${stale?' · À VÉRIFIER':''}</span></div></div>
   ${l.ical?`<label class="card static ical"><div class="grow"><b>Synchronisation iCal</b><span class="mute" id="licst">${l.icalActif!==false?'Active : les réservations sont importées automatiquement':'Désactivée : aucune réservation importée, aucune alerte de panne'}</span></div><input type="checkbox" id="lical" role="switch" ${l.icalActif!==false?'checked':''} style="width:24px;height:24px"></label>`:''}
   <button class="btn ghost" id="ledit">Modifier la fiche et les calendriers</button>
+  ${confHtml(l.id)}
   <h2>Adresse</h2><div class="card static"><div class="grow">${esc(l.adresse||'À compléter')}</div></div>
   <h2>Consignes d'accès</h2><div class="card static"><div class="grow" style="white-space:pre-wrap">${esc(l.consignes||'À compléter')}</div></div>
   <h2>Réservations à venir</h2><button class="btn or" id="lresa">+ Réservation</button>${rs.map(r=>`<div class="card" data-ropen="${esc(r.id)}" role="button" tabindex="0"><div class="grow"><b>${fmtDate(r.start)} → ${fmtDate(r.end)}</b><span class="mute">${esc(r.canal)}${r.voyageur?' · '+esc(r.voyageur):''}${r.caution?' · caution : '+esc(r.caution):''}</span></div></div>`).join('')||'<p class="mute">Aucune.</p>'}
@@ -544,9 +548,57 @@ function paintLogement(){
   $('#back').onclick=()=>{el.remove();S.view='list';S.detail=null;render()};
   if($('#lical'))$('#lical').onchange=async e=>{const on=e.target.checked;l.icalActif=on;$('#licst').textContent=on?'Active : les réservations sont importées automatiquement':'Désactivée : aucune réservation importée, aucune alerte de panne';
     await enqueue('setIcal',{id:l.id,actif:on});toast(on?'Synchro iCal activée':'Synchro iCal désactivée'+(S.online?'':' · sera envoyé au retour du réseau'),2500)};
+  if($('#lconf'))$('#lconf').onclick=()=>formConformite(l);
   $('#ledit').onclick=()=>formLogement(l);$('#lresa').onclick=()=>formResa({logement:l.id});
   el.querySelectorAll('[data-ropen]').forEach(e=>e.onclick=()=>openResa(e.dataset.ropen))
 }
+
+/* ===== Conformité (gestion) : suivi, jamais un avis « en règle » ===== */
+const jma=d=>d?d.split('-').reverse().join('/'):'',confDe=id=>((S.data||{}).conformite||[]).find(x=>x.id===id);
+function confHtml(id){const v=confDe(id);if(!v)return '';const a=v.annees[0],suit=v.usage==='Résidence principale'&&v.plafond,pc=suit?Math.min(100,Math.round(a.total*100/v.plafond)):0,co=!suit||a.total<v.plafond*.8?'var(--teal)':a.total>v.plafond?'var(--red)':'var(--orange)';
+  const L=(k,x)=>`<div class="cl"><span class="mute">${k}</span><span>${x}</span></div>`;
+  return `<h2>Conformité</h2>${v.alertes.map(x=>`<div class="alert"><b>${esc(x.titre)}</b> ${esc(x.texte)}</div>`).join('')}
+  <div class="card static"><div class="grow"><b>${a.total}${suit?' / '+v.plafond:''} jours en ${a.annee}</b><span class="mute">${a.faits} déjà loués, ${a.total-a.faits} réservés${v.usage==='Résidence secondaire'?' · pas de plafond suivi':suit?'':' · plafond non renseigné'}</span>
+  ${suit?`<div class="jauge" role="img" aria-label="${pc} % du plafond"><i style="width:${pc}%;background:${co}"></i></div>`:''}
+  ${v.rempli?L('Usage',esc(v.usage))+L('Numéro d’enregistrement',v.numero?esc(v.numero)+(v.numeroOk?'':' <b style="color:var(--red)">format à vérifier</b>'):'non renseigné')+(v.occupant==='Locataire'?L('Accord du propriétaire',v.accord?'signé le '+jma(v.accord):'manquant')+(v.loyer?L('Loyer autorisé',esc(v.loyer)):'')+L('Fin du bail',v.bail?jma(v.bail):'non renseignée'):''):''}</div></div>
+  <button class="btn ghost" id="lconf">${v.rempli?'Modifier la conformité':'Compléter la conformité'}</button>`}
+const AIDE_CONF=`<p class="mute">Cette page aide au suivi. Elle ne remplace ni la mairie, ni votre bail, ni un juriste. Règles officielles : <a href="https://www.service-public.gouv.fr/particuliers/vosdroits/F33175" target="_blank" rel="noopener">résidence principale</a>, <a href="https://www.service-public.gouv.fr/particuliers/vosdroits/F2043" target="_blank" rel="noopener">résidence secondaire</a>, <a href="https://www.service-public.gouv.fr/particuliers/vosdroits/F36010" target="_blank" rel="noopener">sous-location</a>.</p>`;
+function formConformite(l){
+  const v=confDe(l.id),op=uuid(),an=+S.data.today.slice(0,4),n=x=>x?esc(x):'';
+  feuille('Conformité · '+l.nom,`<form class="tform" onsubmit="return false">
+   <label class="fld full">Vous êtes<select class="field" id="k-occ">${optH('','À préciser',v.occupant)}${optH('Propriétaire','Propriétaire du logement',v.occupant)}${optH('Locataire','Locataire, avec sous-location',v.occupant)}</select></label>
+   <label class="fld full">Ce logement est<select class="field" id="k-us">${optH('','À préciser',v.usage)}${optH('Résidence principale','La résidence principale de l’occupant',v.usage)}${optH('Résidence secondaire','Une résidence secondaire ou un investissement',v.usage)}</select></label>
+   <div class="fld full" id="k-pri"><label for="k-pl">Plafond de jours par an</label><input class="field" id="k-pl" type="number" inputmode="numeric" min="0" max="366" value="${v.rempli&&v.usage==='Résidence principale'?v.plafond:120}"><span class="mute">120 en général, 90 si la commune l’a décidé. Vérifiez auprès de la mairie. 0 pour ne pas suivre.</span></div>
+   <div class="fld full mute" id="k-sec">Pas de plafond annuel, mais un changement d’usage peut être exigé par la commune. Demandez à la mairie avant de louer.</div>
+   <div class="fld full"><label for="k-num">Numéro d’enregistrement</label><input class="field" id="k-num" maxlength="45" autocapitalize="characters" autocomplete="off" spellcheck="false" value="${n(v.numero)}"><span class="mute">13 caractères, donné par la commune. À afficher dans chaque annonce si la commune l’exige.</span></div>
+   <div class="fld full">Jours loués hors de l’application<div class="rb">${[an,an-1].map(a=>`<label style="flex:1">${a}<input class="field" data-hors="${a}" type="number" inputmode="numeric" min="0" max="366" value="${v.hors[a]||0}" style="width:100%"></label>`).join('')}</div><span class="mute">Par exemple, les séjours d’avant votre inscription ici.</span></div>
+   <div class="full tform" id="k-loc" style="margin:0">
+    <label class="full"><input type="checkbox" id="k-soc" ${v.social?'checked':''} style="width:22px;height:22px;vertical-align:middle"> C’est un logement social</label>
+    <div class="fld full"><label for="k-acc">Accord écrit du propriétaire, signé le</label><input class="field" id="k-acc" type="date" value="${n(v.accord)}"><span class="mute">Il doit porter sur la sous-location et sur son loyer. Gardez le document.</span></div>
+    <label class="fld full">Loyer autorisé<input class="field" id="k-loy" maxlength="60" value="${n(v.loyer)}" placeholder="Ex. 60 € par nuit"></label>
+    <label class="fld full">Fin du bail<input class="field" id="k-bail" type="date" value="${n(v.bail)}"></label></div>
+   <div class="fld full rb"><button class="btn or" id="k-ok" type="button">Enregistrer</button></div></form>${AIDE_CONF}`);
+  const voir=()=>{const u=$('#k-us').value;$('#k-pri').style.display=u==='Résidence principale'?'':'none';$('#k-sec').style.display=u==='Résidence secondaire'?'':'none';$('#k-loc').style.display=$('#k-occ').value==='Locataire'?'':'none'};
+  $('#k-us').onchange=$('#k-occ').onchange=voir;voir();
+  $('#k-ok').onclick=async()=>{const o={id:l.id,occupant:$('#k-occ').value,usage:$('#k-us').value,plafond:$('#k-pl').value,numero:$('#k-num').value,hors:Object.fromEntries([...document.querySelectorAll('[data-hors]')].map(e=>[e.dataset.hors,e.value])),social:$('#k-soc').checked,accord:$('#k-acc').value,loyer:$('#k-loy').value.trim(),bail:$('#k-bail').value};
+    if(!o.occupant||!o.usage){toast('Précisez les deux premières lignes');return}
+    const r=await direct($('#k-ok'),'setConformite',o,op);if(!r)return;toast('Conformité enregistrée',2000);await loadList(true);openLogement(l.id)}}
+/* Décompte d'une année, à remettre à la commune si elle le demande. Aucun nom de voyageur. */
+function csvDecompte(x){const q=v=>{let t=String(v==null?'':v);if(/^[=+\-@\t\r]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'},l=[['Logement','Adresse','Numéro d’enregistrement','Usage','Année','Du','Au','Origine','Jours loués']];
+  x.logements.forEach(g=>{const b=[g.nom,g.adresse,g.numero,g.usage,x.annee];g.sejours.forEach(s=>l.push(b.concat(jma(s.du),jma(s.au),s.canal,s.jours)));if(g.hors)l.push(b.concat('','','Hors application',g.hors));l.push(b.concat('','','TOTAL',g.total))});
+  return '\ufeff'+l.map(r=>r.map(q).join(';')).join('\r\n')}
+async function decompte(annee){
+  const an=+S.data.today.slice(0,4);feuille('Décompte '+annee,'<p class="mute">Chargement…</p>');
+  let r;try{r=await server('api',S.token,{action:'exportConformite',payload:{annee}})}catch(e){r=null}
+  if(!$('#sheet')||S.view!=='detail')return;
+  if(!r||!r.ok){feuille('Décompte '+annee,`<div class="alert">${esc((r&&r.error)||'Le décompte a besoin du réseau. Réessayez une fois connecté.')}</div>`);return}
+  const x=r.data;feuille('Décompte '+annee,`<div class="rb">${[an-1,an,an+1].map(a=>`<button class="btn ${a===annee?'or':'ghost'}" data-an="${a}">${a}</button>`).join('')}</div>
+   <p class="mute">Séjours réservés compris, blocages Airbnb et annulations exclus. Une nuit vue sur deux plateformes compte une fois. Booking ne distingue pas un blocage d’une réservation : vérifiez ses lignes.</p>${x.logements.map(g=>`<div class="card static"><div class="grow"><b>${esc(g.nom)}</b><span class="mute">${g.sejours.length} séjour${g.sejours.length>1?'s':''}${g.hors?' · dont '+g.hors+' jours hors application':''}${g.numero?' · '+esc(g.numero):' · numéro non renseigné'}</span></div><b>${g.total}${g.plafond?' / '+g.plafond:''} j</b></div>`).join('')}
+   <button class="btn or big" id="x-part" type="button">Partager le fichier du décompte</button><p class="mute">Fichier pour Excel ou Numbers, sans aucun nom de voyageur.</p>`);
+  document.querySelectorAll('[data-an]').forEach(b=>b.onclick=()=>decompte(+b.dataset.an));
+  $('#x-part').onclick=async()=>{const nom='decompte-'+annee+'.csv',f=new File([csvDecompte(x)],nom,{type:'text/csv'});
+    if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f]})}catch(e){if(e.name!=='AbortError')toast('Partage impossible',3000)}return}
+    const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=nom;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}}
 
 /* ===== Saisie : réservations, logements, personnes (gestion) ===== */
 const SUITE=()=>S.online?'':' · sera envoyé au retour du réseau',TYPES=['Studio','T1','T2','T3','T4','Maison','Villa','Loft','Chambre','Appartement'],ROLES=['Ménage','Jardin et entretien'];

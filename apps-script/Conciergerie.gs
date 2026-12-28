@@ -168,7 +168,7 @@ function syncAll() {
       }
     });
     SpreadsheetApp.flush();
-    notifConflits_();
+    notifConflits_(); notifConformite_();
     return report;
   } finally { lock.releaseLock(); envoyerNotifs_(); }
 }

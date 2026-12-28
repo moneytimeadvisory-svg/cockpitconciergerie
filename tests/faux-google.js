@@ -64,7 +64,7 @@ function monter({ logements = [], maintenant = '2027-01-10T10:00:00+01:00' } = {
     UrlFetchApp: { fetch(u, o) { if (o && o.method === 'post') { etat.push.push({ u, o }); if (etat.codePush instanceof Error) throw etat.codePush; return { getResponseCode: () => etat.codePush }; } const x = etat.flux[u]; if (x === undefined || x instanceof Error) throw x || new Error('introuvable'); return { getContentText: () => x, getResponseCode: () => 200 }; } }
   };
   vm.createContext(ctx);
-  ['Ical.gs', 'Conciergerie.gs', 'Notifs.gs', 'Api.gs'].forEach(n => vm.runInContext(fs.readFileSync(path.join(DIR, n), 'utf8'), ctx, { filename: n }));
+  ['Ical.gs', 'Conciergerie.gs', 'Notifs.gs', 'Conformite.gs', 'Api.gs'].forEach(n => vm.runInContext(fs.readFileSync(path.join(DIR, n), 'utf8'), ctx, { filename: n }));
   const lignes = n => { const [h, ...r] = f[n].v; return r.map(l => Object.fromEntries(h.map((k, i) => [k, l[i] ?? '']))); };
   return {
     etat, ctx, lignes, f,
