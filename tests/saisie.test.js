@@ -5,6 +5,7 @@ const A = 'https://www.airbnb.fr/calendar/ical/1.ics?s=secret', B = 'https://ica
 const un = () => monter({ logements: [{ id: 'L-001', liens: A }] });
 const g = (m, a, p) => m.appel('U-1', a, p);
 const resa = (o = {}) => ({ logement: 'L-001', arrivee: '2027-02-01', depart: '2027-02-04', canal: 'Direct', voyageur: 'Léa', ...o });
+const entrer = (m, lien) => m.poste({ fn: 'entrer', args: [lien.split('#e=')[1], 'essai'] });
 const vivants = m => m.lignes('Menages').filter(x => x.Statut !== 'Annulé');
 
 test('réservation : création, ménage au départ, visible dans le planning', () => {
@@ -62,25 +63,23 @@ test('lien de calendrier : adresse non https refusée, lien en panne signalé sa
   for (const liens of ['', 'bonjour', 'http://a.fr/x.ics', '=A1', A + ' ftp://x']) assert.throws(() => g(m, 'setLiens', { id: 'L-001', liens, mode: 'ajouter' }));
   assert.match(g(m, 'setLiens', { id: 'L-001', liens: A, mode: 'ajouter' }).lecture[0].statut, /échec/); assert.equal(g(m, 'listMenages').plan.logements[0].liens.length, 1);
 });
-test('personne : création avec un code qui fonctionne, en clair nulle part', () => {
+test('personne : création avec un lien qui fonctionne', () => {
   const m = un(), r = g(m, 'addPersonne', { nom: 'Nadia', role: 'Ménage' });
-  assert.equal(m.ctx.login(r.code).me.nom, 'Nadia'); assert.ok(!JSON.stringify(Object.values(m.f).map(x => x.v)).includes(r.code));
+  assert.equal(entrer(m, r.lien).me.nom, 'Nadia');
   assert.ok(!JSON.stringify(g(m, 'listMenages')).match(/Empreinte|[0-9a-f]{64}/));
 });
 test('personne : pas de gestionnaire créé ni modifié depuis le téléphone', () => {
   const m = un(); assert.throws(() => g(m, 'addPersonne', { nom: 'X', role: 'Gestion' }));
-  for (const a of ['newCode', 'revokePersonne']) assert.throws(() => g(m, a, { id: 'U-1' })); assert.throws(() => g(m, 'setPersonne', { id: 'U-1', nom: 'X' }));
+  for (const a of ['revokePersonne']) assert.throws(() => g(m, a, { id: 'U-1' })); assert.throws(() => g(m, 'setPersonne', { id: 'U-1', nom: 'X' }));
 });
-test('personne : nouveau code, l’ancien ne marche plus ; retrait, ses ménages à venir sont à réaffecter', () => {
-  const m = un(); const r = g(m, 'addPersonne', { nom: 'Nadia', role: 'Ménage' }), n = g(m, 'newCode', { id: r.id });
-  assert.equal(m.ctx.login(r.code).ok, false); const s = m.ctx.login(n.code); assert.equal(s.ok, true);
+test('personne : retrait, ses ménages à venir sont à réaffecter', () => {
+  const m = un(), r = g(m, 'addPersonne', { nom: 'Nadia', role: 'Ménage' });
   g(m, 'addReservation', resa()); g(m, 'assignMenage', { id: m.lignes('Menages')[0].ID, agent: r.id }); g(m, 'revokePersonne', { id: r.id });
   assert.equal(m.lignes('Menages')[0].Statut, 'À affecter'); assert.equal(m.lignes('Menages')[0]['ID agent'], '');
-  m.ctx.MEMO_ = {}; assert.equal(m.ctx.api(s.token, { action: 'myMenages' }).session, true);
 });
 test('un agent n’a accès à aucune de ces saisies', () => {
   const m = un();
-  for (const a of ['addReservation', 'setReservation', 'cancelReservation', 'addLogement', 'setLogement', 'setLiens', 'addPersonne', 'setPersonne', 'newCode', 'revokePersonne'])
+  for (const a of ['addReservation', 'setReservation', 'cancelReservation', 'addLogement', 'setLogement', 'setLiens', 'addPersonne', 'setPersonne', 'nouveauLien', 'deconnecter', 'revokePersonne'])
     assert.throws(() => m.appel('U-2', a, resa({ id: 'U-2', nom: 'x', role: 'Ménage' })), /Accès refusé/, a);
 });
 test('formules : séparateur « ; », le seul accepté par un classeur en français', () => {

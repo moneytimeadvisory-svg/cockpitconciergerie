@@ -1,59 +1,115 @@
 /**
- * Cockpit Conciergerie — étape 3 : API de l'application mobile (ménages).
- * Déploiement : Déployer > Application Web, exécuter en tant que MOI, accès « Tout le monde » (le code personnel protège l'accès).
+ * Cockpit Conciergerie — étape 3 : API de l'application mobile.
+ * Déploiement : Déployer > Application Web, exécuter en tant que MOI, accès « Tout le monde » (les accès par appareil protègent tout le reste).
  * Dépend de Ical.gs et Conciergerie.gs.
  */
-var SESSION_TTL = 21600;      // 6 h (maximum du cache de script)
-var MAX_FAILS = 10;           // essais de code ratés tolérés par fenêtre de 10 min
+var APP_URL = 'https://moneytimeadvisory-svg.github.io/cockpitconciergerie/';
 var MAX_PHOTO_BYTES = 3 * 1024 * 1024;
+var LIEN_MAIL_H = 0.25;        // lien reçu par e-mail : 15 minutes
+var LIEN_EQUIPE_H = 48;        // lien partagé par la gestion
+var APPAREIL_H = 30 * 24;      // un appareil inutilisé pendant 30 jours est déconnecté
+var MAX_DEMANDES = 5;          // demandes de lien par heure et par adresse
 
-function doGet() {
-  return HtmlService.createHtmlOutputFromFile('Index').setTitle('Cockpit Conciergerie')
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1')
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
-}
+/** Texte simple, jamais une page HtmlService : une telle page permettrait à un visiteur d'appeler les fonctions du script par google.script.run. */
+function doGet() { return ContentService.createTextOutput('Cockpit Conciergerie : ouvrez ' + APP_URL); }
 
-/** Accès depuis l'interface hébergée hors Google (GitHub Pages…) : POST texte brut {fn:'login'|'api', args:[…]}.
- *  Seules ces deux fonctions sont joignables ; le jeton de session et le code personnel protègent tout le reste. */
+/** Accès depuis l'interface hébergée hors Google (GitHub Pages…) : POST texte brut {fn, args:[…]}. Seules ces quatre fonctions sont joignables. */
 function doPost(e) {
   var out;
   try {
     var req = JSON.parse(e.postData.contents), a = req.args || [];
-    if (req.fn === 'login') out = login(a[0]);
-    else if (req.fn === 'api') out = api(a[0], a[1] || {});
+    if (req.fn === 'demanderLien') out = demanderLien_(a[0]);
+    else if (req.fn === 'entrer') out = entrer_(a[0], a[1]);
+    else if (req.fn === 'quitter') out = quitter_(a[0]);
+    else if (req.fn === 'api') out = api_(a[0], a[1] || {});
     else out = { ok: false, error: 'Fonction inconnue' };
   } catch (err) { out = { ok: false, error: 'Requête invalide' }; }
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }
 
-// ---------- Connexion par code personnel ----------
-function login(code) {
-  var cache = CacheService.getScriptCache();
-  var fails = Number(cache.get('fails') || 0);
-  if (fails >= MAX_FAILS) return { ok: false, error: 'Trop d\'essais. Réessayez dans 10 minutes.' };
-  var p = authenticate(String(code || '').trim());
-  if (!p) { cache.put('fails', String(fails + 1), 600); return { ok: false, error: 'Code invalide' }; }
-  var token = Utilities.getUuid() + Utilities.getUuid();
-  cache.put('s:' + token, JSON.stringify(p), SESSION_TTL);
-  journal_(p.id, 'connexion', 'Codes', p.id, '');
-  return { ok: true, token: token, me: p };
+// ---------- Accès : liens à usage unique et appareils connectés ----------
+// Onglet technique « Acces » : le classeur ne contient que des empreintes, jamais un lien ni un jeton utilisable.
+var ACCES_ENTETES = ['Empreinte', 'ID personne', 'Type', 'Créé le', 'Expire le', 'Vu le', 'Appareil'];
+function acces_() {
+  var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName('Acces');
+  if (!sh) { sh = ss.insertSheet('Acces'); sh.appendRow(ACCES_ENTETES); sh.setFrozenRows(1); }
+  return table_('Acces');
 }
+function empreinte_(jeton) { return 'h:' + hex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'acces|' + jeton, Utilities.Charset.UTF_8)); }
+function active_(id) { return table_('Codes').rows.filter(function (c) { return c['ID personne'] === id && c['Actif'] === 'Oui' && !c['Révoqué le']; })[0]; }
+/** Crée un accès et rend le jeton en clair, une seule fois. */
+function creerAcces_(id, type, heures, appareil) {
+  var jeton = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, ''), now = new Date();
+  appendRow_(acces_(), { 'Empreinte': empreinte_(jeton), 'ID personne': id, 'Type': type, 'Créé le': now, 'Expire le': new Date(now.getTime() + heures * 3600000), 'Vu le': now, 'Appareil': appareil || '' });
+  return jeton;
+}
+/** Accès valide correspondant au jeton, sinon null. La personne doit toujours être active. */
+function trouver_(jeton, type) {
+  if (!/^[0-9a-f]{64}$/.test(typeof jeton === 'string' ? jeton : '')) return null;
+  var h = empreinte_(jeton), t = acces_(), r = t.rows.filter(function (x) { return x['Empreinte'] === h && x['Type'] === type; })[0];
+  if (!r || !(new Date(r['Expire le']).getTime() > Date.now())) return null;
+  var p = active_(r['ID personne']);
+  return p ? { t: t, r: r, me: { id: p['ID personne'], nom: p['Nom'], role: p['Rôle'] } } : null;
+}
+/** L'empreinte est effacée mais la ligne reste : aucun numéro de ligne ne bouge pendant une autre exécution. */
+function fermer_(t, r) { setCell_(t, r.__row, 'Empreinte', 'fermé'); setCell_(t, r.__row, 'Expire le', new Date(0)); }
+function fermerTout_(id, type, sauf) {
+  var t = acces_();
+  t.rows.forEach(function (r) { if (r['ID personne'] === id && r['Empreinte'] !== 'fermé' && r['Empreinte'] !== sauf && (!type || r['Type'] === type)) fermer_(t, r); });
+}
+function nouveauLien_(id, heures) { fermerTout_(id, 'lien'); return APP_URL + '#e=' + creerAcces_(id, 'lien', heures, ''); }
+function verrou_(f) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) return { ok: false, error: 'Serveur occupé, réessayez' };
+  try { return f(); } finally { lock.releaseLock(); }
+}
+
+/** Réponse identique que l'adresse soit connue ou non : on ne révèle pas qui a un accès. */
+function demanderLien_(email) {
+  var m = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(m) || m.length > 120) return { ok: false, error: 'E-mail invalide' };
+  return verrou_(function () {
+    var cache = CacheService.getScriptCache(), k = 'd:' + empreinte_(m), n = Number(cache.get(k) || 0);
+    if (n >= MAX_DEMANDES) return { ok: false, error: 'Trop de demandes. Réessayez dans une heure.' };
+    cache.put(k, String(n + 1), 3600);
+    var p = table_('Codes').rows.filter(function (c) { return String(c['E-mail'] || '').trim().toLowerCase() === m && c['Actif'] === 'Oui' && !c['Révoqué le']; })[0];
+    if (p) envoyerLien_(p['ID personne'], m);
+    return { ok: true };
+  });
+}
+function envoyerLien_(id, email) {
+  MailApp.sendEmail({ to: email, name: 'Cockpit Conciergerie', subject: 'Votre lien de connexion',
+    body: 'Bonjour,\n\nTouchez ce lien pour vous connecter :\n' + nouveauLien_(id, LIEN_MAIL_H) + '\n\nIl est valable 15 minutes et ne sert qu\'une fois. Si vous n\'avez rien demandé, ignorez ce message.' });
+  journal_(id, 'lien_envoye', 'Acces', id, 'par e-mail');
+}
+function entrer_(jeton, appareil) {
+  return verrou_(function () {
+    var x = trouver_(jeton, 'lien');
+    if (!x) return { ok: false, error: 'Ce lien a déjà servi ou a expiré. Demandez-en un nouveau.' };
+    fermer_(x.t, x.r);
+    var token = creerAcces_(x.me.id, 'appareil', APPAREIL_H, safe_(appareil, 30) || 'Appareil');
+    journal_(x.me.id, 'connexion', 'Acces', x.me.id, safe_(appareil, 30));
+    return { ok: true, token: token, me: x.me };
+  });
+}
+function quitter_(token) { return verrou_(function () { var x = trouver_(token, 'appareil'); if (x) fermer_(x.t, x.r); return { ok: true }; }); }
 function session_(token) {
-  var v = token && CacheService.getScriptCache().get('s:' + token);
-  if (!v) throw new Error('SESSION');
-  var me = JSON.parse(v);
-  // Un code révoqué coupe aussi les sessions en cours.
-  var p = ref_('Codes').rows.filter(function (r) { return r['ID personne'] === me.id; })[0];
-  if (!p || p['Actif'] !== 'Oui' || p['Révoqué le']) throw new Error('SESSION');
-  return me;
+  var x = trouver_(token, 'appareil');
+  if (!x) throw new Error('SESSION');
+  var now = Date.now();
+  if (now - new Date(x.r['Vu le']).getTime() > 86400000) {      // au plus une écriture par jour et par appareil
+    setCell_(x.t, x.r.__row, 'Vu le', new Date(now)); setCell_(x.t, x.r.__row, 'Expire le', new Date(now + APPAREIL_H * 3600000));
+  }
+  x.me.acces = x.r['Empreinte'];
+  return x.me;
 }
 
 // ---------- Point d'entrée unique ----------
 /** op = { opId, action, payload }. Les écritures sont dédoublonnées par opId : rejouer une saisie après une coupure ne l'applique pas deux fois. */
-function api(token, op) {
+function api_(token, op) {
   try {
     var me = session_(token);
-    var h = READS[op.action], w = WRITES[op.action];
+    var a = String(op.action), h = READS.hasOwnProperty(a) && READS[a], w = WRITES.hasOwnProperty(a) && WRITES[a];
     if (h) return { ok: true, data: h(me, op.payload || {}) };
     if (!w) throw new Error('Action inconnue');
     var lock = LockService.getScriptLock();
@@ -129,7 +185,7 @@ var READS = {
       .map(function (c) { return { id: c['ID personne'], nom: c['Nom'] }; });
     var list = menages_().rows.filter(function (m) { return m['Statut'] !== 'Annulé'; }).map(function (m) { return menageView_(m, false); })
       .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
-    return { today: today_(), menages: list, agents: agents, alertes: alerts(), logements: allLogements_(), work: work_(), plan: planning_(), personnes: personnes_() };
+    return { today: today_(), menages: list, agents: agents, alertes: alerts(), logements: allLogements_(), work: work_(), plan: planning_(), personnes: personnes_(me) };
   },
   /** Intervenant (Jardin et entretien) : ses interventions non closes, avec adresse et consignes d'accès. */
   myInterventions: function (me) {
@@ -261,11 +317,19 @@ function myLogements_(me) {
 function allLogements_() { return ref_('Logements').rows.map(function (l) { return { id: l['ID'], nom: l['Nom'] }; }); }
 
 // ---------- Saisie depuis le téléphone (gestion) ----------
-/** Rôles gérables depuis l'application. Un code « Gestion » ne se crée ni ne se retire que dans le classeur : pas de blocage ni d'élévation depuis un téléphone. */
+/** Rôles gérables depuis l'application. Un accès « Gestion » ne se crée ni ne se retire que dans le classeur : pas de blocage ni d'élévation depuis un téléphone. */
 var ROLES_TERRAIN = ['Ménage', 'Jardin et entretien'];
-function personnes_() {
-  return table_('Codes').rows.map(function (c) { return { id: c['ID personne'], nom: c['Nom'], role: c['Rôle'], actif: c['Actif'] === 'Oui' && !c['Révoqué le'], terrain: ROLES_TERRAIN.indexOf(c['Rôle']) > -1 }; });
+function personnes_(me) {
+  var vus = {}, now = Date.now();
+  acces_().rows.forEach(function (a) {
+    if (a['Type'] !== 'appareil' || !(new Date(a['Expire le']).getTime() > now)) return;
+    (vus[a['ID personne']] = vus[a['ID personne']] || []).push({ nom: a['Appareil'], vu: day_(a['Vu le']), ici: a['Empreinte'] === me.acces });
+  });
+  return table_('Codes').rows.map(function (c) { var id = c['ID personne'], ok = c['Actif'] === 'Oui' && !c['Révoqué le'];
+    return { id: id, nom: c['Nom'], role: c['Rôle'], actif: ok, terrain: ROLES_TERRAIN.indexOf(c['Rôle']) > -1, moi: id === me.id, appareils: ok ? vus[id] || [] : [] }; });
 }
+/** Accès qu'un gérant peut gérer : son équipe de terrain et lui-même, jamais un autre gérant. */
+function gerable_(me, id) { if (id !== me.id) terrain_(id); }
 function terrain_(id) {
   var t = table_('Codes'), r = t.rows.filter(function (x) { return x['ID personne'] === id; })[0];
   if (!r) throw new Error('Personne inconnue');
@@ -284,9 +348,9 @@ function logementFields_(p, partial) {
 
 // ---------- Écritures ----------
 var WRITES = {
-  addReservation: function (me, p) { need_(me, ['Gestion']); return addManualReservation(me.id, p); },
-  setReservation: function (me, p) { need_(me, ['Gestion']); return updateReservation(me.id, p); },
-  cancelReservation: function (me, p) { need_(me, ['Gestion']); return cancelReservation(me.id, p.id); },
+  addReservation: function (me, p) { need_(me, ['Gestion']); return addManualReservation_(me.id, p); },
+  setReservation: function (me, p) { need_(me, ['Gestion']); return updateReservation_(me.id, p); },
+  cancelReservation: function (me, p) { need_(me, ['Gestion']); return cancelReservation_(me.id, p.id); },
   addLogement: function (me, p) {
     need_(me, ['Gestion']);
     var o = logementFields_(p, false), t = table_('Logements');
@@ -321,9 +385,9 @@ var WRITES = {
     if (t.rows.some(function (c) { return c['Actif'] === 'Oui' && String(c['Nom']).toLowerCase() === nom.toLowerCase(); })) throw new Error('Une personne active porte déjà ce nom');
     t.rows.forEach(function (c) { var n = parseInt(String(c['ID personne']).replace(/^\D+/, ''), 10); if (n > max) max = n; });
     var id = 'U-' + ('00' + (max + 1)).slice(-Math.max(3, String(max + 1).length));
-    appendRow_(t, { 'ID personne': id, 'Nom': nom, 'Rôle': p.role, 'Actif': 'Non' }); delete MEMO_['Codes'];
+    appendRow_(t, { 'ID personne': id, 'Nom': nom, 'Rôle': p.role, 'Actif': 'Oui', 'Créé le': dateOf_(today_()) }); delete MEMO_['Codes'];
     journal_(me.id, 'personne_creee', 'Codes', id, nom + ' (' + p.role + ')');
-    return { id: id, code: generateCode_(id, me.id) };
+    return { id: id, lien: nouveauLien_(id, LIEN_EQUIPE_H) };
   },
   setPersonne: function (me, p) {
     need_(me, ['Gestion']);
@@ -331,11 +395,24 @@ var WRITES = {
     journal_(me.id, 'personne_modifiee', 'Codes', p.id, 'nom');
     return { id: p.id };
   },
-  newCode: function (me, p) { need_(me, ['Gestion']); terrain_(p.id); return { id: p.id, code: generateCode_(p.id, me.id) }; },
+  /** Lien à partager, valable 48 h et une seule fois. Redonne aussi l'accès à une personne qui l'avait perdu. */
+  nouveauLien: function (me, p) {
+    need_(me, ['Gestion']); gerable_(me, p.id);
+    if (!active_(p.id)) { var x = terrain_(p.id); setCell_(x.t, x.r.__row, 'Actif', 'Oui'); setCell_(x.t, x.r.__row, 'Révoqué le', ''); delete MEMO_['Codes']; }
+    journal_(me.id, 'lien_cree', 'Acces', p.id, 'à partager');
+    return { id: p.id, lien: nouveauLien_(p.id, LIEN_EQUIPE_H) };
+  },
+  /** Téléphone perdu : coupe tous les appareils et liens de la personne, sauf l'appareil qui fait la demande. */
+  deconnecter: function (me, p) {
+    need_(me, ['Gestion']); gerable_(me, p.id);
+    fermerTout_(p.id, '', me.acces); journal_(me.id, 'appareils_deconnectes', 'Acces', p.id, '');
+    return { id: p.id };
+  },
   /** Retire l'accès et remet à affecter ce qui restait à faire par cette personne. */
   revokePersonne: function (me, p) {
     need_(me, ['Gestion']);
-    terrain_(p.id); revokeCode_(p.id, me.id); delete MEMO_['Codes'];
+    var x = terrain_(p.id); setCell_(x.t, x.r.__row, 'Actif', 'Non'); setCell_(x.t, x.r.__row, 'Révoqué le', dateOf_(today_())); delete MEMO_['Codes'];
+    fermerTout_(p.id); journal_(me.id, 'acces_retire', 'Codes', p.id, '');
     var m = table_('Menages'), i = table_('Interventions'), n = 0;
     m.rows.forEach(function (r) { if (r['ID agent'] === p.id && r['Statut'] === 'Affecté') { setCell_(m, r.__row, 'ID agent', ''); setCell_(m, r.__row, 'Statut', 'À affecter'); n++; } });
     i.rows.forEach(function (r) { if (r['ID agent'] === p.id && r['Statut'] === 'Planifiée') { setCell_(i, r.__row, 'ID agent', ''); setCell_(i, r.__row, 'Statut', 'Ouverte'); n++; } });
@@ -540,32 +617,22 @@ function savePhoto_(dataUrl, label) {
   return folder.createFile(Utilities.newBlob(bytes, 'image/jpeg', name)).getId();
 }
 
-// ---------- Gestion des codes (depuis le menu du classeur) ----------
-function generateCode_(personId, par) {
-  var t = ref_('Codes'), r = t.rows.filter(function (x) { return x['ID personne'] === personId; })[0];
-  if (!r) throw new Error('Personne inconnue');
-  var alpha = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', code = '';
-  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Utilities.getUuid(), Utilities.Charset.UTF_8);
-  for (var i = 0; i < 10; i++) code += alpha.charAt((bytes[i] + 256) % alpha.length);
-  var h = hex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'cockpit|' + code, Utilities.Charset.UTF_8));
-  setCell_(t, r.__row, 'Empreinte du code (SHA-256)', h); setCell_(t, r.__row, 'Actif', 'Oui');
-  setCell_(t, r.__row, 'Créé le', dateOf_(today_())); setCell_(t, r.__row, 'Révoqué le', '');
-  journal_(par || SYSTEM, 'code_genere', 'Codes', personId, '');
-  return code;     // affiché une seule fois, jamais stocké en clair
+// ---------- Connexion du gérant (depuis le menu du classeur) ----------
+function gerant_() {
+  var t = ensureColumn_(table_('Codes'), 'E-mail'), r = t.rows.filter(function (c) { return c['Rôle'] === 'Gestion' && c['Actif'] === 'Oui' && !c['Révoqué le']; })[0];
+  if (!r) throw new Error('Aucune personne active avec le rôle Gestion dans l\'onglet Codes');
+  return { t: t, r: r };
 }
-function revokeCode_(personId, par) {
-  var t = ref_('Codes'), r = t.rows.filter(function (x) { return x['ID personne'] === personId; })[0];
-  if (!r) throw new Error('Personne inconnue');
-  setCell_(t, r.__row, 'Actif', 'Non'); setCell_(t, r.__row, 'Révoqué le', dateOf_(today_()));
-  journal_(par || SYSTEM, 'code_revoque', 'Codes', personId, '');
-}
-function menuGenerateCode() {
-  var ui = SpreadsheetApp.getUi(), a = ui.prompt('Générer un code personnel', 'ID de la personne (ex. U-002). L\'ancien code cesse de fonctionner.', ui.ButtonSet.OK_CANCEL);
+/** Enregistre l'e-mail du gérant (il ne se change qu'ici, jamais depuis l'application), puis lui envoie un lien. */
+function menuMeConnecter() {
+  var ui = SpreadsheetApp.getUi(), g = gerant_(), a = ui.prompt('Me connecter à l\'application', 'Votre e-mail (laissez vide pour garder : ' + (g.r['E-mail'] || 'aucun') + ')', ui.ButtonSet.OK_CANCEL);
   if (a.getSelectedButton() !== ui.Button.OK) return;
-  ui.alert('Nouveau code (à transmettre en main propre, il ne sera plus affiché) :\n\n' + generateCode_(a.getResponseText().trim()));
+  var m = (a.getResponseText().trim() || String(g.r['E-mail'] || '')).toLowerCase();
+  if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(m)) { ui.alert('E-mail invalide.'); return; }
+  setCell_(g.t, g.r.__row, 'E-mail', m); envoyerLien_(g.r['ID personne'], m);
+  ui.alert('Lien envoyé à ' + m + '. Ouvrez-le sur votre téléphone dans les 15 minutes.');
 }
-function menuRevokeCode() {
-  var ui = SpreadsheetApp.getUi(), a = ui.prompt('Révoquer un code', 'ID de la personne (ex. U-002).', ui.ButtonSet.OK_CANCEL);
-  if (a.getSelectedButton() !== ui.Button.OK) return;
-  revokeCode_(a.getResponseText().trim()); ui.alert('Code révoqué. Les sessions en cours de cette personne s\'arrêtent.');
+function menuLienSecours() {
+  var ui = SpreadsheetApp.getUi();
+  ui.alert('Lien de connexion (valable 15 minutes, une seule fois) :\n\n' + nouveauLien_(gerant_().r['ID personne'], LIEN_MAIL_H));
 }

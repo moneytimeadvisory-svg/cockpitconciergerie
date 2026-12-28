@@ -9,8 +9,8 @@ m.etat.flux = { [u('airbnb.fr/1')]: ical(['a', j(1), j(5)]), [u('booking.com/1')
   [u('booking.com/4')]: ical(['e', j(1), j(3), 'CLOSED - Not available']) };
 m.sync(); m.etat.flux[u('booking.com/4')] = ical(); m.sync();
 http.createServer((q, r) => {
-  if (q.method === 'POST') { let b = ''; q.on('data', x => b += x).on('end', () => { r.setHeader('Content-Type', 'application/json'); r.end(JSON.stringify(m.ctx.doPostLocal(b))); }); return; }
+  if (q.method === 'POST') { let b = ''; q.on('data', x => b += x).on('end', () => { r.setHeader('Content-Type', 'application/json'); r.end(JSON.stringify(m.poste(JSON.parse(b)))); }); return; }
+  if (q.url === '/dernier-mail') return r.end(JSON.stringify(m.etat.mails.at(-1) || null).replace(/https:[^#]*#/, 'http://localhost:8123/#'));
   if (q.url === '/config.js') return r.end("window.COCKPIT_API='/api';");
   r.setHeader('Content-Type', 'text/html; charset=utf-8'); r.end(fs.readFileSync(path.join(__dirname, '..', 'index.html')));
-}).listen(8123, '127.0.0.1', () => console.log('http://localhost:8123  codes : U-1 (gestion), U-2 (ménage)'));
-require('vm').runInContext('doPostLocal=function(b){MEMO_={};var q=JSON.parse(b);return q.fn==="login"?login(q.args[0]):api(q.args[0],q.args[1]||{})}', m.ctx);
+}).listen(8123, '127.0.0.1', () => ['U-1', 'U-2'].forEach(p => console.log(p, m.ctx.nouveauLien_(p, 48).replace(/^.*#/, 'http://localhost:8123/#'))));

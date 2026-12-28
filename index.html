@@ -158,7 +158,7 @@ async function flush(){
       catch(e){S.online=false;paintNet();break}               // réseau : on garde tout et on réessaiera
       S.online=true;
       if(r.ok){await DB.remove(op.k)}
-      else if(r.session){await logout(true);toast('Session expirée : saisissez votre code, vos saisies sont conservées',5000);break}
+      else if(r.session){await logout(true);toast('Appareil déconnecté : reconnectez-vous, vos saisies sont conservées',5000);break}
       else{await DB.remove(op.k);toast('Refusé : '+r.error,4500)}  // erreur logique : inutile de rejouer
       await refreshPending();
     }
@@ -184,17 +184,36 @@ function pickPhoto(){return new Promise(ok=>{const i=document.createElement('inp
 
 /* ===== Connexion ===== */
 async function logout(){S.token=null;S.me=null;S.data=null;S.detail=null;S.localPhotos={};S.tab='Calendrier';S.filter='Tous';await DB.del('session');const s=$('#sheet');if(s)s.remove();render()}
-async function doLogin(){
-  const code=$('#code').value.trim();if(!code)return;$('#lbtn').disabled=true;$('#err').textContent='';
-  let r;
-  try{r=await server('login',code)}catch(e){$('#err').textContent='Pas de réseau : connexion impossible';$('#lbtn').disabled=false;return}
+const lienDans=t=>(/#e=([0-9a-f]{64})/.exec(t||'')||[])[1]||null;
+function appareil(){const u=navigator.userAgent;return /iPhone/.test(u)?'iPhone':/iPad/.test(u)?'iPad':/Android/.test(u)?'Android':/Mac/.test(u)?'Mac':/Windows/.test(u)?'PC Windows':'Ordinateur'}
+/* Le lien se trouve après « # » : il n'est envoyé à aucun serveur tant que la personne n'a pas touché « Entrer ». */
+function lireLien(){const j=lienDans(location.hash);if(!j)return false;history.replaceState(null,'',location.pathname+location.search);S.lien=j;return true}
+async function demander(){
+  const v=$('#mail').value.trim(),j=lienDans(v);if(!v)return;if(j){S.lien=j;entrer();return}
+  $('#lbtn').disabled=true;$('#err').textContent='';let r;
+  try{r=await server('demanderLien',v)}catch(e){r={error:'Pas de réseau. Réessayez une fois connecté.'}}
   if(!r.ok){$('#err').textContent=r.error;$('#lbtn').disabled=false;return}
+  S.envoye=v;render()
+}
+async function entrer(){
+  const b=$('#lbtn');b.disabled=true;$('#err').textContent='';let r;
+  try{r=await server('entrer',S.lien,appareil())}catch(e){$('#err').textContent='Pas de réseau. Réessayez une fois connecté.';b.disabled=false;return}
+  S.lien=null;S.envoye=null;
+  if(!r.ok){render();if($('#err'))$('#err').textContent=r.error;else toast(r.error,5000);return}
   const last=await DB.get('lastUser');
   if(last!==r.me.id)await DB.clearKv();                 // autre personne sur cet appareil : on repart de zéro
   await DB.set('lastUser',r.me.id);
   S.token=r.token;S.me=r.me;S.data=null;await DB.set('session',{token:r.token,me:r.me,at:Date.now()});
+  if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
   S.view='list';await refreshPending();render();loadList();flush()
 }
+async function quitter(){const t=S.token;await logout();try{await server('quitter',t)}catch(e){toast('Déconnecté de cet appareil. Sans réseau, le serveur n’a pas été prévenu.',5000)}}
+function loginHtml(){
+  if(S.lien)return `<p class="mute">Votre lien est prêt. Cet appareil restera connecté.</p><div class="err" id="err"></div><button class="btn big" id="lbtn">Entrer</button>`;
+  if(S.envoye)return `<p>Si <b>${esc(S.envoye)}</b> a un accès, un lien vient d'être envoyé.</p><p class="mute">Ouvrez-le dans les 15 minutes. Pensez à regarder dans les indésirables.</p><div class="err" id="err"></div><button class="btn ghost big" id="lautre">Recommencer</button>`;
+  return `<p class="mute">Recevez un lien de connexion, sans mot de passe</p><input id="mail" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="Votre e-mail" aria-label="Votre e-mail" style="letter-spacing:0"><div class="err" id="err"></div>
+    <button class="btn big" id="lbtn">Recevoir mon lien</button><p class="mute" style="margin-top:22px">Vous faites partie de l'équipe ? Ouvrez le lien envoyé par votre gérant.</p>`}
+window.addEventListener('hashchange',()=>{if(lireLien()){const s=$('#sheet');if(s)s.remove();S.view='list';render()}});
 
 /* ===== Chargement ===== */
 async function loadList(silent){
@@ -213,10 +232,9 @@ async function loadList(silent){
 /* ===== Rendu ===== */
 function render(){
   const app=$('#app');
-  if(!S.token){app.innerHTML=`<div class="login"><h1>Cockpit Conciergerie</h1><p class="mute">Saisissez votre code personnel</p>
-    <input id="code" type="password" autocomplete="off" autocapitalize="characters" placeholder="Votre code"><div class="err" id="err"></div>
-    <button class="btn big" id="lbtn">Entrer</button></div>`;
-    $('#lbtn').onclick=doLogin;$('#code').onkeydown=e=>{if(e.key==='Enter')doLogin()};return}
+  if(!S.token||S.lien){app.innerHTML=`<div class="login"><h1>Cockpit Conciergerie</h1>${loginHtml()}</div>`;
+    if($('#lbtn'))$('#lbtn').onclick=S.lien?entrer:demander;if($('#mail'))$('#mail').onkeydown=e=>{if(e.key==='Enter')demander()};
+    if($('#lautre'))$('#lautre').onclick=()=>{S.envoye=null;render()};return}
   const bar=`<div class="bar"><h1>Conciergerie</h1><span class="who">${esc(S.me.nom)}</span><span id="net" class="net"></span><button class="x" style="background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:10px;padding:8px 10px;cursor:pointer" id="out">Quitter</button></div>`;
   let body='';
   if(S.me.role==='Ménage')body=agentList();
@@ -226,7 +244,7 @@ function render(){
   const fab=(S.me.role==='Ménage'||S.me.role==='Jardin et entretien')?`<button class="btn or fab" id="inc">Signaler un incident</button>`:'';
   app.innerHTML=`<div class="hdw">${bar}${S.me.role==='Gestion'?navHtml():''}</div>`+body+fab;
   {const nv=document.querySelector('.mainnav'),on=nv&&nv.querySelector('.on');if(on)nv.scrollLeft=on.offsetLeft-(nv.clientWidth-on.clientWidth)/2};
-  $('#out').onclick=()=>logout(true);if($('#inc'))$('#inc').onclick=()=>openIncident();
+  $('#out').onclick=()=>{if(confirme($('#out'),'Confirmer ?'))quitter()};if($('#inc'))$('#inc').onclick=()=>openIncident();
   document.querySelectorAll('[data-open]').forEach(e=>e.onclick=()=>openDetail(e.dataset.open));
   document.querySelectorAll('[data-iopen]').forEach(e=>e.onclick=()=>openIntervention(e.dataset.iopen));
   bindGestion();bindSaisie();paintNet()
@@ -516,11 +534,11 @@ function feuille(titre,html){
   el.innerHTML=`<div class="bar"><button class="x" id="back" aria-label="Fermer">✕</button><h1>${esc(titre)}</h1></div><div class="body">${html}</div>`;el.scrollTop=0;
   S.view='detail';$('#back').onclick=finFeuille}
 function finFeuille(){const s=$('#sheet');if(s)s.remove();S.view='list';S.detail=null;render();if(S.pending===0)loadList(true)}
-/* Envoi immédiat, pour ce qui a besoin d'une réponse (code personnel) ou ne doit pas rester sur le téléphone (lien secret). */
+/* Envoi immédiat, pour ce qui a besoin d'une réponse (lien d'accès) ou ne doit pas rester sur le téléphone (lien secret). */
 async function direct(btn,action,payload,opId){
   btn.disabled=true;
   try{const r=await server('api',S.token,{opId:opId||uuid(),action,payload});S.online=true;if(r.ok)return r;
-    if(r.session){await logout(true);toast('Session expirée : saisissez votre code',5000)}else toast(r.error,5000)}
+    if(r.session){await logout(true);toast('Appareil déconnecté : reconnectez-vous',5000)}else toast(r.error,5000)}
   catch(e){S.online=false;toast('Pas de réseau : rien n’est confirmé. Réessayez une fois connecté.',5000)}
   paintNet();btn.disabled=false;return null}
 /* Deuxième appui obligatoire pour ce qui retire quelque chose. */
@@ -584,23 +602,31 @@ function formLogement(l){
       :`<div class="alert"><b>${esc(x.canal||'Calendrier')}</b> : lien enregistré, mais le calendrier n’a pas pu être lu. Vérifiez que le lien est complet.</div>`).join('');$('#l-res').scrollIntoView({block:'center'})};
   if($('#l-add'))$('#l-add').onclick=()=>lien($('#l-add'),'ajouter');
   if($('#l-rep'))$('#l-rep').onclick=()=>{if(confirme($('#l-rep'),'Confirmer le remplacement'))lien($('#l-rep'),'remplacer')}}
+function appareilsTxt(x){const n=(x.appareils||[]).length;return n?n+' appareil'+(n>1?'s':'')+' connecté'+(n>1?'s':''):'pas encore connecté'}
 function personnesHtml(d){const L=(d.personnes||[]).filter(x=>x.terrain||x.role==='Gestion').sort((a,b)=>b.actif-a.actif);
-  return pgHead('Conciergerie · accès','Personnes','<button class="btn or" data-newpers>+ Personne</button>')+(L.length?'<div class="tlist">'+L.map(x=>rowH(x.actif?'soon':'isdone',x.terrain?`data-popen="${esc(x.id)}" style="cursor:pointer"`:'',esc(x.nom),esc(x.role)+(x.terrain?'':' · se modifie dans le classeur Google'),x.actif?avatar(x.nom):'<span class="pill p-grey">Sans accès</span>')).join('')+'</div>':'<div class="empty">Aucune personne.</div>')}
-function montreCode(nom,code){
-  feuille('Code de '+nom,`<p>Transmettez ce code à ${esc(nom)}. Il ne sera plus affiché.</p><div class="card static"><div class="grow" style="font-size:26px;font-weight:700;letter-spacing:3px;text-align:center;user-select:all">${esc(code)}</div></div>
-  <p class="mute">Si le code est perdu, créez-en un nouveau depuis la fiche de la personne.</p><button class="btn or big" id="c-ok" type="button">C'est noté</button>`);
-  $('#c-ok').onclick=finFeuille;$('#back').onclick=finFeuille}
+  return pgHead('Conciergerie · accès','Personnes','<button class="btn or" data-newpers>+ Personne</button>')+(L.length?'<div class="tlist">'+L.map(x=>rowH(x.actif?'soon':'isdone',x.terrain||x.moi?`data-popen="${esc(x.id)}" style="cursor:pointer"`:'',esc(x.nom)+(x.moi?' (vous)':''),esc(x.role)+(x.actif?' · '+appareilsTxt(x):''),x.actif?avatar(x.nom):'<span class="pill p-grey">Sans accès</span>')).join('')+'</div>':'<div class="empty">Aucune personne.</div>')}
+function montreLien(nom,lien,moi){
+  const txt=moi?lien:'Bonjour '+nom+', voici votre accès à Cockpit Conciergerie. Ouvrez ce lien puis touchez « Entrer » (valable 48 h, une seule fois) : '+lien;
+  feuille(moi?'Connecter un autre appareil':'Accès de '+nom,`<p>${moi?'Ouvrez ce lien sur votre autre appareil, puis touchez « Entrer ».':'Envoyez ce lien à '+esc(nom)+'. La personne l’ouvre, touche « Entrer », et reste connectée.'}</p>
+  <button class="btn or big" id="c-part" type="button">${navigator.share?'Partager le lien':'Copier le message'}</button>
+  <textarea id="c-txt" readonly rows="5" style="margin-top:12px">${esc(txt)}</textarea>
+  <p class="mute">Valable 48 heures, une seule fois. Ne l'envoyez qu'à cette personne : celui qui l'ouvre en premier obtient l'accès.</p><button class="btn ghost big" id="c-ok" type="button">Terminé</button>`);
+  $('#c-ok').onclick=finFeuille;$('#c-txt').onclick=e=>e.target.select();
+  $('#c-part').onclick=async()=>{try{if(navigator.share)await navigator.share({text:txt});else{await navigator.clipboard.writeText(txt);toast('Message copié')}}catch(e){if(e.name!=='AbortError'){$('#c-txt').select();toast('Sélectionnez le texte et copiez-le',4000)}}}}
 function formPersonne(x){
-  const isNew=!x,op=uuid();
-  feuille(isNew?'Nouvelle personne':x.nom,`<form class="tform" onsubmit="return false"><label class="fld full">Nom<input class="field" id="p-nom" maxlength="80" value="${esc(isNew?'':x.nom)}" autocomplete="off"></label>
+  const isNew=!x,op=uuid(),moi=!isNew&&x.moi,ap=isNew?[]:x.appareils||[];
+  feuille(isNew?'Nouvelle personne':x.nom,`${moi?'':`<form class="tform" onsubmit="return false"><label class="fld full">Nom<input class="field" id="p-nom" maxlength="80" value="${esc(isNew?'':x.nom)}" autocomplete="off"></label>
    <label class="fld full">Rôle<select class="field" id="p-role" ${isNew?'':'disabled'}>${ROLES.map(q=>optH(q,q,isNew?'Ménage':x.role)).join('')}</select></label>
-   <div class="fld full rb"><button class="btn or" id="p-ok" type="button">${isNew?'Ajouter et créer son code':'Enregistrer le nom'}</button></div></form>
-   ${isNew?'<p class="mute">La personne ne verra que le travail que vous lui affectez, jamais le nom des voyageurs.</p>':`<h2>Accès</h2><p class="mute">${x.actif?'Son code est actif.':'Cette personne n’a plus accès à l’application.'}</p><div class="rb"><button class="btn ghost" id="p-code" type="button">${x.actif?'Créer un nouveau code':'Redonner un accès'}</button>${x.actif?'<button class="btn ghost" id="p-x" type="button">Retirer l’accès</button>':''}</div>`}`);
-  $('#p-ok').onclick=async()=>{const nom=$('#p-nom').value.trim();if(!nom){toast('Donnez un nom');return}
+   <div class="fld full rb"><button class="btn or" id="p-ok" type="button">${isNew?'Ajouter et préparer son lien':'Enregistrer le nom'}</button></div></form>`}
+   ${isNew?'<p class="mute">La personne ne verra que le travail que vous lui affectez, jamais le nom des voyageurs.</p>':`<h2>${moi?'Mes appareils':'Accès'}</h2>
+   ${!x.actif?'<p class="mute">Cette personne n’a plus accès à l’application.</p>':ap.length?ap.map(a=>`<div class="card static"><div class="grow"><b>${esc(a.nom)}${a.ici?' (celui-ci)':''}</b><span class="mute">Utilisé le ${fmtDate(a.vu)}</span></div></div>`).join(''):'<p class="mute">Aucun appareil connecté pour l’instant.</p>'}
+   <div class="rb"><button class="btn or" id="p-lien" type="button">${moi?'Connecter un autre appareil':x.actif?'Envoyer un accès':'Redonner un accès'}</button>${ap.filter(a=>!a.ici).length?`<button class="btn ghost" id="p-dec" type="button">${moi?'Déconnecter mes autres appareils':'Téléphone perdu : tout déconnecter'}</button>`:''}${x.actif&&!moi?'<button class="btn ghost" id="p-x" type="button">Retirer l’accès</button>':''}</div>`}`);
+  if($('#p-ok'))$('#p-ok').onclick=async()=>{const nom=$('#p-nom').value.trim();if(!nom){toast('Donnez un nom');return}
     if(!isNew){x.nom=nom;await enqueue('setPersonne',{id:x.id,nom});toast('Enregistré'+SUITE(),2500);finFeuille();return}
     const r=await direct($('#p-ok'),'addPersonne',{nom,role:$('#p-role').value},op);if(!r)return;
-    if(r.data)montreCode(nom,r.data.code);else{toast('Personne déjà ajoutée : créez-lui un nouveau code depuis sa fiche',5000);finFeuille()}};
-  if($('#p-code'))$('#p-code').onclick=async()=>{const b=$('#p-code');if(x.actif&&!confirme(b,'Confirmer : l’ancien code cessera de marcher'))return;const r=await direct(b,'newCode',{id:x.id});if(r&&r.data)montreCode(x.nom,r.data.code)};
+    if(r.data)montreLien(nom,r.data.lien);else{toast('Personne déjà ajoutée : envoyez-lui un accès depuis sa fiche',5000);finFeuille()}};
+  if($('#p-lien'))$('#p-lien').onclick=async()=>{const r=await direct($('#p-lien'),'nouveauLien',{id:x.id});if(r&&r.data)montreLien(x.nom,r.data.lien,moi)};
+  if($('#p-dec'))$('#p-dec').onclick=async()=>{const b=$('#p-dec');if(!confirme(b,'Confirmer la déconnexion'))return;if(await direct(b,'deconnecter',{id:x.id})){toast('Appareils déconnectés',2500);finFeuille()}};
   if($('#p-x'))$('#p-x').onclick=async()=>{const b=$('#p-x');if(!confirme(b,'Confirmer le retrait'))return;const r=await direct(b,'revokePersonne',{id:x.id});if(!r)return;
     const n=(r.data||{}).aReaffecter;toast('Accès retiré'+(n?' · '+n+' travail(s) à réaffecter':''),4000);finFeuille()}}
 function bindSaisie(){const q=(s,f)=>document.querySelectorAll('main '+s).forEach(e=>e.onclick=()=>f(e));
@@ -655,7 +681,8 @@ function openIncident(){
 (async function(){
   try{await DB.open()}catch(e){toast('Stockage local indisponible : la saisie hors ligne ne sera pas conservée',6000)}
   const s=await DB.get('session');
-  if(s&&Date.now()-s.at<5.5*3600*1000){S.token=s.token;S.me=s.me;render();await refreshPending();loadList();flush()}
+  lireLien();
+  if(s){S.token=s.token;S.me=s.me;render();await refreshPending();loadList();flush()}
   else render();
 })();
 </script>

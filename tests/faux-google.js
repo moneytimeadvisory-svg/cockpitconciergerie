@@ -31,18 +31,17 @@ const ENTETES = {
   Interventions: ['ID', 'ID logement', 'Type', 'Description', 'Nb photos', 'ID agent', 'Statut', 'Urgence', 'ID tâche', 'Photos (ids Drive)', 'Signalé par'],
   Taches: ['ID', 'Titre', 'Échéance', 'ID responsable', 'Statut', 'ID logement (facultatif)', 'ID intervention', 'Priorité', 'Détails', 'Contact', 'Téléphone', 'E-mail', 'Créée par', 'Créée le'],
   Commentaires: ['ID', 'ID tâche', 'Date', 'Auteur', 'Texte'],
-  Codes: ['ID personne', 'Nom', 'Rôle', 'Empreinte du code (SHA-256)', 'Actif', 'Créé le', 'Révoqué le'],
+  Codes: ['ID personne', 'Nom', 'Rôle', 'Empreinte du code (SHA-256)', 'Actif', 'Créé le', 'Révoqué le', 'E-mail'],
   Journal: ['Horodatage', 'ID personne', 'Action', 'Onglet', 'ID de la ligne', 'Détail'],
   OpsTraitees: ['ID', 'Date', 'Personne', 'Action'], Parametres: [['']]
 };
 
 /** Monte le script avec des logements { id, liens }. flux : adresse -> texte iCal, ou Error pour simuler une panne. */
 function monter({ logements = [], maintenant = '2027-01-10T10:00:00+01:00' } = {}) {
-  const f = {}, etat = { flux: {}, now: new Date(maintenant).getTime(), f };
+  const f = {}, etat = { flux: {}, mails: [], now: new Date(maintenant).getTime(), f };
   Object.keys(ENTETES).forEach(n => { f[n] = feuille(n, [ENTETES[n].flat()]); });
   logements.forEach(l => f.Logements.appendRow([l.id, l.nom || l.id, 'adresse', 'T2', 'P-1', '', l.liens || '', '', 5, l.synchro || '', '', '']));
-  [['U-1', 'Gérant', 'Gestion'], ['U-2', 'Agent', 'Ménage']].forEach(p => f.Codes.appendRow([p[0], p[1], p[2], hash('cockpit|' + p[0]), 'Oui', '', '']));
-  function hash(s) { return crypto.createHash('sha256').update(s).digest('hex'); }
+  [['U-1', 'Gérant', 'Gestion'], ['U-2', 'Agent', 'Ménage']].forEach(p => f.Codes.appendRow([p[0], p[1], p[2], '', 'Oui', '', '', p[0] === 'U-1' ? 'gerant@exemple.fr' : '']));
   class D extends Date { constructor(...a) { a.length ? super(...a) : super(etat.now); } static now() { return etat.now; } }
   const cache = {}, classeur = { getSheetByName: n => f[n] || null, insertSheet: n => (f[n] = feuille(n, [])) };
   const ctx = {
@@ -50,7 +49,9 @@ function monter({ logements = [], maintenant = '2027-01-10T10:00:00+01:00' } = {
     SpreadsheetApp: { getActive: () => classeur, flush() {} },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     CacheService: { getScriptCache: () => ({ get: k => cache[k] || null, put: (k, x) => { cache[k] = x; } }) },
-    ScriptApp: {}, DriveApp: {}, HtmlService: {}, PropertiesService: {}, ContentService: {},
+    ScriptApp: {}, DriveApp: {}, HtmlService: {}, PropertiesService: {},
+    ContentService: { MimeType: { JSON: 1 }, createTextOutput: t => ({ type: 'texte', texte: t, setMimeType() { return this; } }) },
+    MailApp: { sendEmail: o => { etat.mails.push(o); } },
     Utilities: {
       DigestAlgorithm: { SHA_256: 1 }, Charset: { UTF_8: 1 }, getUuid: () => crypto.randomUUID(),
       computeDigest: (_, s) => [...crypto.createHash('sha256').update(s).digest()].map(b => b > 127 ? b - 256 : b),
@@ -68,9 +69,11 @@ function monter({ logements = [], maintenant = '2027-01-10T10:00:00+01:00' } = {
     etat, ctx, lignes, f,
     sync() { vm.runInContext('MEMO_={}', ctx); return ctx.syncAll(); },
     avancer(heures) { etat.now += heures * 3600000; },
+    /** Comme un appel venu d'internet. */
+    poste(corps) { vm.runInContext('MEMO_={}', ctx); return JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(corps) } }).texte); },
     appel(personne, action, payload) {
       vm.runInContext('MEMO_={}', ctx);
-      const r = ctx.api(ctx.login(personne).token, { action, payload, opId: crypto.randomUUID() });
+      const r = ctx.api_(ctx.creerAcces_(personne, 'appareil', 720, 'essai'), { action, payload, opId: crypto.randomUUID() });
       if (!r.ok) throw new Error(r.error);
       return JSON.parse(JSON.stringify(r.data ?? null));
     }

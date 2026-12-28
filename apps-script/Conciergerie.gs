@@ -52,16 +52,7 @@ function journal_(personId, action, tab, rowId, detail) {
   sh.appendRow([new Date(), personId, action, tab, rowId, detail || '']);
 }
 
-// ---------- Codes personnels ----------
-/** Retourne la personne si le code est valide et actif, sinon null. L'empreinte = SHA-256 de « cockpit|<code> ». */
-function authenticate(code) {
-  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'cockpit|' + code, Utilities.Charset.UTF_8);
-  var h = hex_(bytes);
-  var found = table_('Codes').rows.filter(function (p) {
-    return p['Empreinte du code (SHA-256)'] === h && p['Actif'] === 'Oui' && !p['Révoqué le'];
-  })[0];
-  return found ? { id: found['ID personne'], nom: found['Nom'], role: found['Rôle'] } : null;
-}
+// ---------- Droits ----------
 function requireRole_(personId, roles) {
   var p = table_('Codes').rows.filter(function (r) { return r['ID personne'] === personId && r['Actif'] === 'Oui'; })[0];
   if (!p || roles.indexOf(p['Rôle']) < 0) throw new Error('Accès refusé');
@@ -309,7 +300,7 @@ function conflictOf_(id) { return alerts().overlaps.filter(function (pr) { retur
  * p = { logement:'L-001', arrivee:'2026-11-12', depart:'2026-11-16', canal:'Direct'|'Blocage'|..., voyageur:'', caution:'À contrôler'|'Libérée'|'' }
  * Un chevauchement n'empêche pas la saisie (la réalité prime) : il est signalé dans le retour et par l'alerte du classeur.
  */
-function addManualReservation(personId, p) {
+function addManualReservation_(personId, p) {
   requireRole_(personId, ['Gestion']);
   var logs = table_('Logements').rows;
   if (!logs.some(function (l) { return l['ID'] === p.logement; })) throw new Error('Logement inconnu : ' + p.logement);
@@ -327,7 +318,7 @@ function addManualReservation(personId, p) {
   return { id: id, chevauchement: conflictOf_(id) };
 }
 /** Seuls les champs fournis changent. Une réservation importée garde ses dates : elles viennent de la plateforme. */
-function updateReservation(personId, p) {
+function updateReservation_(personId, p) {
   requireRole_(personId, ['Gestion']);
   var x = rowById_('Reservations', p.id, 'Réservation'), r = x.r, has = function (k) { return p[k] !== undefined && p[k] !== null; };
   if (r['Statut'] !== 'Active') throw new Error('Cette réservation est annulée');
@@ -348,7 +339,7 @@ function updateReservation(personId, p) {
   journal_(personId, 'reservation_modifiee', 'Reservations', p.id, canal + ' ' + a + ' → ' + d);
   return { id: p.id, chevauchement: conflictOf_(p.id) };
 }
-function cancelReservation(personId, resId) {
+function cancelReservation_(personId, resId) {
   requireRole_(personId, ['Gestion']);
   var x = rowById_('Reservations', resId, 'Réservation');
   if (x.r['Source'] !== 'Manuelle') throw new Error('Une réservation importée s\'annule sur la plateforme d\'origine');
@@ -394,8 +385,8 @@ function onOpen() {
     .addItem('Afficher les alertes', 'showAlerts')
     .addItem('Réparer les formules (après une mise à jour)', 'repairFormulas')
     .addSeparator()
-    .addItem('Générer un code personnel', 'menuGenerateCode')
-    .addItem('Révoquer un code', 'menuRevokeCode').addToUi();
+    .addItem('Me connecter à l\'application (lien par e-mail)', 'menuMeConnecter')
+    .addItem('Lien de secours, sans e-mail', 'menuLienSecours').addToUi();
 }
 function installTrigger() {
   ScriptApp.getProjectTriggers().forEach(function (tr) { if (tr.getHandlerFunction() === 'syncAll') ScriptApp.deleteTrigger(tr); });

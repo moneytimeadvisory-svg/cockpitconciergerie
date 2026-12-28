@@ -99,6 +99,6 @@ test('un logement en erreur ne bloque pas les suivants', () => {
 });
 test('saisie manuelle et blocage du propriétaire : le conflit reste signalé', () => {
   const m = monter({ logements: [{ id: 'L-1', liens: A }] }); m.etat.flux[A] = ical(['a1', '2027-02-01', '2027-02-04']); m.sync();
-  const r = m.ctx.addManualReservation('U-1', { logement: 'L-1', arrivee: '2027-02-03', depart: '2027-02-08', canal: 'Blocage' });
+  const r = m.ctx.addManualReservation_('U-1', { logement: 'L-1', arrivee: '2027-02-03', depart: '2027-02-08', canal: 'Blocage' });
   assert.ok(r.chevauchement);
 });
