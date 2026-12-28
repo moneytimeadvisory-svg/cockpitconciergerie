@@ -8,6 +8,7 @@ var MAX_PHOTO_BYTES = 3 * 1024 * 1024;
 var LIEN_MAIL_H = 0.25;        // lien reçu par e-mail : 15 minutes
 var LIEN_EQUIPE_H = 48;        // lien partagé par la gestion
 var APPAREIL_H = 30 * 24;      // un appareil inutilisé pendant 30 jours est déconnecté
+var COL_CODE = 'Code d\'accès';
 var MAX_DEMANDES = 5;          // demandes de lien par heure et par adresse
 
 /** Texte simple, jamais une page HtmlService : une telle page permettrait à un visiteur d'appeler les fonctions du script par google.script.run. */
@@ -159,6 +160,8 @@ function controleTache_(me, t) {
   var c = ref_('Codes').rows.filter(function (x) { return x['ID personne'] === t['ID responsable']; })[0];
   if (c && c['Rôle'] === 'Gestionnaire' && t['ID logement (facultatif)'] && !voit_(moi_(c), t['ID logement (facultatif)'])) throw new Error(c['Nom'] + ' ne gère pas ce logement');
 }
+/** Le code est rangé comme du texte (apostrophe) : sinon le classeur ferait de 0482 le nombre 482. */
+function codeAcces_(l) { return String(l[COL_CODE] === undefined || l[COL_CODE] === null ? '' : l[COL_CODE]).replace(/^'/, ''); }
 function logementOf_(id) { return ref_('Logements').rows.filter(function (l) { return l['ID'] === id; })[0]; }
 function points_(modele) {
   return ref_('ModelesListe').rows.filter(function (p) { return p['Modèle'] === modele; })
@@ -174,7 +177,7 @@ function menageView_(m, withDetail) {
     logement: { id: log['ID'], nom: log['Nom'], adresse: log['Adresse'] }, total: pts.length, coches: coches.length,
     photos: ids_(m['Photos (ids Drive)']).length };
   if (withDetail) {
-    v.consignes = log['Consignes d\'accès'] || '';
+    v.consignes = log['Consignes d\'accès'] || ''; v.code = codeAcces_(log);
     v.points = pts.map(function (p) { return { id: p['ID point'], texte: p['Point à contrôler'], coche: coches.indexOf(p['ID point']) > -1 }; });
     v.photoIds = ids_(m['Photos (ids Drive)']);
     v.linge = m['Linge manquant'] || '';
@@ -272,7 +275,7 @@ function planning_(me) {
   var proprios = {}; proprios_().rows.forEach(function (p) { proprios[p['ID']] = p['Nom']; });
   var logements = logementsDe_(me).map(function (l) {
     var s = l['Dernière synchro iCal'];
-    return { id: l['ID'], nom: l['Nom'], adresse: l['Adresse'] || '', type: l['Type'] || '', proprio: proprios[l['ID propriétaire']] || l['ID propriétaire'] || '', consignes: l['Consignes d\'accès'] || '',
+    return { id: l['ID'], nom: l['Nom'], adresse: l['Adresse'] || '', type: l['Type'] || '', proprio: proprios[l['ID propriétaire']] || l['ID propriétaire'] || '', consignes: l['Consignes d\'accès'] || '', code: codeAcces_(l),
       ical: !!l['Lien iCal'], liens: links_(l).map(function (k) { return k.canal; }), icalActif: !icalOff_(l), synchro: s instanceof Date ? Utilities.formatDate(s, TZ, 'dd/MM HH:mm') : '' };
   });
   return { resas: resas, logements: logements };
@@ -280,7 +283,7 @@ function planning_(me) {
 // ---------- Interventions : vue de l'intervenant ----------
 function interventionView_(i) {
   var l = logementOf_(i['ID logement']) || {};
-  return { id: i['ID'], logement: { id: l['ID'], nom: l['Nom'] || i['ID logement'], adresse: l['Adresse'] || '' }, consignes: l['Consignes d\'accès'] || '',
+  return { id: i['ID'], logement: { id: l['ID'], nom: l['Nom'] || i['ID logement'], adresse: l['Adresse'] || '' }, consignes: l['Consignes d\'accès'] || '', code: codeAcces_(l),
     type: i['Type'], description: i['Description'], statut: i['Statut'], urgence: i['Urgence'], photos: ids_(i['Photos (ids Drive)']).length };
 }
 function interventionFor_(me, id) {
@@ -404,7 +407,9 @@ function personnes_(me) {
     (vus[a['ID personne']] = vus[a['ID personne']] || []).push({ nom: a['Appareil'], vu: day_(a['Vu le']), notif: !!a['Abonnement'], ici: a['Empreinte'] === me.acces });
   });
   return table_('Codes').rows.filter(function (c) { return me.role === 'Gestion' || c['ID personne'] === me.id; }).map(function (c) { var id = c['ID personne'], ok = c['Actif'] === 'Oui' && !c['Révoqué le'];
-    return { id: id, nom: c['Nom'], role: c['Rôle'], actif: ok, terrain: ROLES_TERRAIN.indexOf(c['Rôle']) > -1, moi: id === me.id, logements: c['Rôle'] === 'Gestionnaire' ? moi_(c).logs || TOUS : '', appareils: ok ? vus[id] || [] : [] }; });
+    var v = { id: id, nom: c['Nom'], role: c['Rôle'], actif: ok, terrain: ROLES_TERRAIN.indexOf(c['Rôle']) > -1, moi: id === me.id, logements: c['Rôle'] === 'Gestionnaire' ? moi_(c).logs || TOUS : '', appareils: ok ? vus[id] || [] : [] };
+    if (me.role === 'Gestion') v.email = String(c['E-mail'] || '').replace(/^'/, '');
+    return v; });
 }
 /** Le principal gère les accès de tous sauf d'un autre principal. Un gestionnaire ne gère que ses propres appareils. */
 function gerable_(me, id) { if (id !== me.id) { need_(me, ['Gestion']); equipe_(id); } }
@@ -418,6 +423,13 @@ function rowPersonne_(id) {
   if (!r) throw new Error('Personne inconnue');
   return { t: t, r: r };
 }
+/** E-mail de connexion : une seule personne active par adresse, sinon le lien partirait vers le mauvais accès. */
+function email_(v, id) {
+  var m = String(v || '').trim().toLowerCase(); if (!m) return '';
+  if (!/^[a-z0-9_][^\s@,;<>]*@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(m) || m.length > 120) throw new Error('E-mail invalide');
+  if (table_('Codes').rows.some(function (c) { return c['ID personne'] !== id && c['Actif'] === 'Oui' && !c['Révoqué le'] && String(c['E-mail'] || '').trim().toLowerCase() === m; })) throw new Error('Une autre personne utilise déjà cet e-mail');
+  return m;
+}
 function nom_(v, quoi) { var n = safe_(v, 80); if (!n) throw new Error('Donnez un nom ' + quoi); return n; }
 function logementFields_(p, partial) {
   var o = {}, has = function (k) { return p[k] !== undefined && p[k] !== null; };
@@ -425,6 +437,7 @@ function logementFields_(p, partial) {
   if (has('type')) o['Type'] = safe_(p.type, 40);
   if (has('adresse')) o['Adresse'] = safe_(p.adresse, 200);
   if (has('consignes')) o['Consignes d\'accès'] = safe_(p.consignes, 1000);
+  if (has('code')) { var c = String(p.code).trim().substring(0, 30); o[COL_CODE] = c ? "'" + c : ''; }
   if (has('proprio')) o['ID propriétaire'] = proprioId_(p.proprio);
   return o;
 }
@@ -450,7 +463,7 @@ var WRITES = {
   cancelReservation: function (me, p) { need_(me, GERANTS); besoin_(me, logementDe_('Reservations', p.id)); return cancelReservation_(me.id, p.id); },
   addLogement: function (me, p) {
     need_(me, GERANTS);
-    var o = logementFields_(p, false), t = table_('Logements');
+    var o = logementFields_(p, false), t = table_('Logements'); if (o[COL_CODE]) ensureColumn_(t, COL_CODE);
     o['ID'] = nextId_(t, 'L', 3); appendRow_(t, o); delete MEMO_['Logements'];
     journal_(me.id, 'logement_cree', 'Logements', o['ID'], o['Nom']);
     if (me.role !== 'Gestion') {
@@ -463,6 +476,7 @@ var WRITES = {
     need_(me, GERANTS); besoin_(me, p.id);
     var o = logementFields_(p, true), x = rowById_('Logements', p.id, 'Logement'), keys = Object.keys(o);
     if (!keys.length) throw new Error('Rien à modifier');
+    if (o[COL_CODE] !== undefined) ensureColumn_(x.t, COL_CODE);
     keys.forEach(function (k) { setCell_(x.t, x.r.__row, k, o[k]); }); delete MEMO_['Logements'];
     journal_(me.id, 'logement_modifie', 'Logements', p.id, keys.join(', '));
     return { id: p.id };
@@ -483,31 +497,33 @@ var WRITES = {
   addPersonne: function (me, p) {
     need_(me, ['Gestion']);
     if (p.role !== 'Gestionnaire' && ROLES_TERRAIN.indexOf(p.role) < 0) throw new Error('Rôle non autorisé depuis l\'application');
-    var nom = nom_(p.nom, 'à la personne'), logs = p.role === 'Gestionnaire' ? confies_(p.logements) : '', t = ensureColumn_(table_('Codes'), COL_CONFIES), max = 0;
+    var nom = nom_(p.nom, 'à la personne'), logs = p.role === 'Gestionnaire' ? confies_(p.logements) : '', mail = email_(p.email, ''), t = ensureColumn_(ensureColumn_(table_('Codes'), COL_CONFIES), 'E-mail'), max = 0;
     if (t.rows.some(function (c) { return c['Actif'] === 'Oui' && String(c['Nom']).toLowerCase() === nom.toLowerCase(); })) throw new Error('Une personne active porte déjà ce nom');
     t.rows.forEach(function (c) { var n = parseInt(String(c['ID personne']).replace(/^\D+/, ''), 10); if (n > max) max = n; });
     var id = 'U-' + ('00' + (max + 1)).slice(-Math.max(3, String(max + 1).length));
-    appendRow_(t, { 'ID personne': id, 'Nom': nom, 'Rôle': p.role, 'Actif': 'Oui', 'Créé le': dateOf_(today_()), 'Logements confiés': logs }); delete MEMO_['Codes'];
+    appendRow_(t, { 'ID personne': id, 'Nom': nom, 'Rôle': p.role, 'Actif': 'Oui', 'Créé le': dateOf_(today_()), 'Logements confiés': logs, 'E-mail': mail }); delete MEMO_['Codes'];
     journal_(me.id, 'personne_creee', 'Codes', id, nom + ' (' + p.role + (logs ? ' : ' + logs : '') + ')');
     return { id: id, lien: nouveauLien_(id, LIEN_EQUIPE_H) };
   },
   setPersonne: function (me, p) {
     need_(me, ['Gestion']);
-    var x = equipe_(p.id), aNom = p.nom !== undefined, aLogs = p.logements !== undefined;
-    if (!aNom && !aLogs) throw new Error('Rien à modifier');
+    var x = equipe_(p.id), aNom = p.nom !== undefined, aLogs = p.logements !== undefined, aMail = p.email !== undefined;
+    if (!aNom && !aLogs && !aMail) throw new Error('Rien à modifier');
     if (aLogs && x.r['Rôle'] !== 'Gestionnaire') throw new Error('Seul un gestionnaire a des logements confiés');
-    var nom = aNom ? nom_(p.nom, 'à la personne') : '', logs = aLogs ? confies_(p.logements) : '';
+    var nom = aNom ? nom_(p.nom, 'à la personne') : '', logs = aLogs ? confies_(p.logements) : '', mail = aMail ? email_(p.email, p.id) : '';
+    if (aMail && mail !== String(x.r['E-mail'] || '').trim().toLowerCase()) { setCell_(ensureColumn_(x.t, 'E-mail'), x.r.__row, 'E-mail', mail); fermerTout_(p.id, 'lien'); }      // un lien déjà parti vers l'ancienne adresse ne sert plus
     if (aNom) setCell_(x.t, x.r.__row, 'Nom', nom);
     if (aLogs) setCell_(x.t, x.r.__row, COL_CONFIES, logs);
     delete MEMO_['Codes'];
     if (aLogs) { var apres = moi_(rowPersonne_(p.id).r); reprendreTaches_(me, p.id, function (t) { return voitTache_(apres, t); }); }
-    journal_(me.id, 'personne_modifiee', 'Codes', p.id, (aNom ? 'nom ' : '') + (aLogs ? 'logements : ' + logs : ''));
+    journal_(me.id, 'personne_modifiee', 'Codes', p.id, (aNom ? 'nom ' : '') + (aLogs ? 'logements : ' + logs : '') + (aMail ? ' e-mail' : ''));
     return { id: p.id };
   },
   /** Lien à partager, valable 48 h et une seule fois. Redonne aussi l'accès à une personne qui l'avait perdu. */
   nouveauLien: function (me, p) {
     need_(me, GERANTS); gerable_(me, p.id);
-    if (!active_(p.id)) { var x = equipe_(p.id); setCell_(x.t, x.r.__row, 'Actif', 'Oui'); setCell_(x.t, x.r.__row, 'Révoqué le', ''); delete MEMO_['Codes']; }
+    if (!active_(p.id)) { var x = equipe_(p.id); setCell_(x.t, x.r.__row, 'Actif', 'Oui'); setCell_(x.t, x.r.__row, 'Révoqué le', ''); delete MEMO_['Codes'];
+      try { email_(x.r['E-mail'], p.id); } catch (e) { setCell_(x.t, x.r.__row, 'E-mail', ''); } }      // adresse reprise entre-temps par quelqu'un d'autre
     journal_(me.id, 'lien_cree', 'Acces', p.id, 'à partager');
     return { id: p.id, lien: nouveauLien_(p.id, LIEN_EQUIPE_H) };
   },

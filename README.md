@@ -24,4 +24,6 @@ Pas de code personnel. Le gérant reçoit un lien par e-mail (15 minutes, une se
 ## Sans réseau et notifications
 `sw.js` garde la page sur le téléphone. Les ménages des 7 prochains jours sont gardés avec leur fiche ; ils sont effacés à la déconnexion. Les saisies et photos attendent dans une file et partent au retour du réseau (sur Android, même application fermée ; sur iPhone, à la prochaine ouverture).
 `apps-script/Notifs.gs` prévient l'agent (ménage confié, déplacé, annulé), l'intervenant et la gestion (incident, chevauchement). Le message confié à Apple ou Google est vide. La clé privée est créée au premier usage dans les propriétés du script. Sur iPhone, il faut d'abord poser l'application sur l'écran d'accueil.
-Essais : `node --test tests/*.test.js`, puis `node tests/navigateur.js` (Chrome requis).
+L'e-mail d'une personne (facultatif) se saisit dans sa fiche, par le gestionnaire principal seulement : elle peut alors demander elle-même son lien. Le code d'accès d'un logement se saisit dans sa fiche (colonne `Code d'accès`, créée à la première saisie) ; seule la personne à qui le ménage ou l'intervention est confié le voit, avec les gestionnaires du logement.
+
+Essais : `node --test tests/*.test.js`, puis chaque `node tests/navigateur*.js` (Chrome requis).

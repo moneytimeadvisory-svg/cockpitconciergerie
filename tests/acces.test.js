@@ -55,7 +55,25 @@ test('un agent ne crée aucun lien ; un gérant n’en crée pas pour un autre g
   const m = un(); m.f.Codes.appendRow(['U-9', 'Autre', 'Gestion', '', 'Oui', '', '', '']);
   for (const a of ['nouveauLien', 'deconnecter']) { assert.throws(() => m.appel('U-2', a, { id: 'U-1' }), /Accès refusé/); assert.throws(() => m.appel('U-2', a, { id: 'U-2' }), /Accès refusé/); assert.throws(() => g(m, a, { id: 'U-9' })); }
 });
-test('l’adresse e-mail de secours ne se change pas depuis l’application', () => { const m = un(); try { g(m, 'setPersonne', { id: 'U-2', nom: 'A', email: 'pirate@x.fr' }); } catch (e) {} assert.ok(!JSON.stringify(m.f.Codes.v).includes('pirate')); });
+test('e-mail d’une personne : saisi par le principal, il lui permet de demander son lien', () => {
+  const m = un(); g(m, 'setPersonne', { id: 'U-2', email: ' Nadia@Exemple.fr ' }); demande(m, 'nadia@exemple.fr'); assert.equal(m.etat.mails.length, 1);
+  assert.equal(poste(m, 'entrer', recu(m), 'x').me.id, 'U-2'); assert.equal(g(m, 'listMenages').personnes.find(p => p.id === 'U-2').email, 'nadia@exemple.fr');
+  const { id } = g(m, 'addPersonne', { nom: 'Paul', role: 'Ménage', email: 'paul@exemple.fr' }); demande(m, 'paul@exemple.fr'); assert.equal(poste(m, 'entrer', recu(m), 'x').me.id, id);
+});
+test('e-mail : jamais celui du principal, ni un doublon, ni une saisie douteuse', () => {
+  const m = un(), avant = JSON.stringify(m.f.Codes.v);
+  assert.throws(() => g(m, 'setPersonne', { id: 'U-1', email: 'pirate@x.fr' })); for (const email of [MAIL, MAIL.toUpperCase(), 'x', '=a@b.fr', '+a@b.fr', 'a@b.fr,c@d.fr', 'a'.repeat(120) + '@b.fr']) { assert.throws(() => g(m, 'setPersonne', { id: 'U-2', email }), undefined, email); assert.throws(() => g(m, 'addPersonne', { nom: 'Z', role: 'Ménage', email }), undefined, email); }
+  assert.throws(() => m.appel('U-2', 'setPersonne', { id: 'U-2', email: 'pirate@x.fr' }), /Accès refusé/); assert.deepEqual(JSON.parse(JSON.stringify(m.f.Codes.v)).map(l => l.slice(0, 8)), JSON.parse(avant).map(l => l.slice(0, 8)));
+});
+test('e-mail changé ou effacé : un lien déjà parti vers l’ancienne adresse ne marche plus', () => {
+  const m = un(); g(m, 'setPersonne', { id: 'U-2', email: 'a@exemple.fr' }); demande(m, 'a@exemple.fr'); const vieux = recu(m);
+  g(m, 'setPersonne', { id: 'U-2', email: 'b@exemple.fr' }); assert.equal(poste(m, 'entrer', vieux, 'x').ok, false);
+  g(m, 'setPersonne', { id: 'U-2', email: '' }); const n = m.etat.mails.length; demande(m, 'b@exemple.fr'); assert.equal(m.etat.mails.length, n);
+});
+test('accès redonné : l’e-mail repris entre-temps par une autre personne n’est pas partagé', () => {
+  const m = un(); g(m, 'setPersonne', { id: 'U-2', email: 'a@exemple.fr' }); g(m, 'revokePersonne', { id: 'U-2' });
+  const { id } = g(m, 'addPersonne', { nom: 'Paul', role: 'Ménage', email: 'a@exemple.fr' }); g(m, 'nouveauLien', { id: 'U-2' }); demande(m, 'a@exemple.fr'); assert.equal(poste(m, 'entrer', recu(m), 'x').me.id, id);
+});
 test('adresse directe du script : aucune page Google, donc aucune fonction interne appelable par un visiteur', () => {
   const m = un(); assert.equal(m.ctx.doGet().type, 'texte');
   for (const f of ['addManualReservation', 'updateReservation', 'cancelReservation', 'authenticate']) assert.equal(typeof m.ctx[f], 'undefined', f);

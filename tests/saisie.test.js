@@ -87,3 +87,14 @@ test('formules : séparateur « ; », le seul accepté par un classeur en franç
   const f = [...Object.values(m.f.Reservations.formules), ...Object.values(m.f.Menages.formules)]; assert.equal(f.length, 5);
   for (const x of f) { assert.ok(!x.replace(/"[^"]*"/g, '').includes(','), x); assert.ok(x.includes(';')); }
 });
+test('code d’accès : gardé tel quel, zéros compris, vu par la personne qui fait le ménage', () => {
+  const m = un(); assert.equal(g(m, 'listMenages').plan.logements[0].code, ''); g(m, 'setLogement', { id: 'L-001', code: ' 0482# ' });
+  assert.equal(m.lignes('Logements')[0]["Code d'accès"], "'0482#"); assert.equal(g(m, 'listMenages').plan.logements[0].code, '0482#');
+  g(m, 'addReservation', resa()); const id = m.lignes('Menages')[0].ID; g(m, 'assignMenage', { id, agent: 'U-2' }); assert.equal(m.appel('U-2', 'menageDetail', { id }).code, '0482#');
+  assert.ok(!JSON.stringify(m.lignes('Journal')).includes('0482')); g(m, 'setLogement', { id: 'L-001', nom: 'Autre' }); assert.equal(g(m, 'listMenages').plan.logements[0].code, '0482#');
+  g(m, 'setLogement', { id: 'L-001', code: '' }); assert.equal(g(m, 'listMenages').plan.logements[0].code, '');
+  const n = g(m, 'addLogement', { nom: 'Loft', code: '=1+1' }).id; assert.equal(m.lignes('Logements').find(l => l.ID === n)["Code d'accès"], "'=1+1");
+});
+test('code d’accès : nombre saisi à la main dans le classeur, colonne absente', () => {
+  const m = un(); g(m, 'setLogement', { id: 'L-001', code: '1' }); const c = m.f.Logements.v[0].indexOf("Code d'accès"); m.f.Logements.v[1][c] = 4821; assert.equal(g(m, 'listMenages').plan.logements[0].code, '4821');
+});

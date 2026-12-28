@@ -120,3 +120,8 @@ test('deux gestionnaires ne se voient que s’ils partagent un logement', () => 
   const { m, k } = monde(); g(m, 'addPersonne', { nom: 'Inès', role: 'Gestionnaire', logements: ['L-SECRET'] }); assert.ok(!k('listMenages').work.people.some(p => p.nom === 'Inès'));
   g(m, 'addPersonne', { nom: 'Paul', role: 'Gestionnaire', logements: ['L-A'] }); assert.ok(k('listMenages').work.people.some(p => p.nom === 'Paul'));
 });
+test('gestionnaire : ne reçoit aucun e-mail et ne peut pas en changer', () => {
+  const { m, x, k } = monde(); g(m, 'setPersonne', { id: 'U-2', email: 'agent@exemple.fr' }); g(m, 'setPersonne', { id: x.k, email: 'karim@exemple.fr' });
+  assert.ok(!/@exemple/.test(JSON.stringify(k('listMenages')))); for (const id of ['U-1', 'U-2', x.k]) assert.throws(() => k('setPersonne', { id, email: 'z@z.fr' }), /Accès refusé/);
+  assert.throws(() => k('setLogement', { id: 'L-SECRET', code: '1' }), /Accès refusé/); k('setLogement', { id: 'L-A', code: '12' });
+});

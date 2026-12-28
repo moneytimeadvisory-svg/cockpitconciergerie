@@ -9,7 +9,7 @@ require('./chrome.js')(8124, async ({ W, attendre, ok, js, photo }) => {
   await js(`$('#k-ok').click()`); await attendre(() => js(`return !!$('.jauge')`)); const fc = await texte('#sheet'); await bas('.jauge'); await photo('conf-fiche');
   ok('jauge, numéro, alertes, texte neutralisé', /\/ 120 jours/.test(fc) && /06088123456A1/.test(fc) && /Accord écrit manquant/.test(fc) && /Fin du bail proche/.test(fc) && fc.includes('<b>60</b>') && await large(), fc);
   await js(`$('#lconf').click()`); ok('valeurs relues à la modification', JSON.stringify(await js(`return ['k-occ','k-num','k-pl','k-bail'].map(i=>$('#'+i).value).concat($('[data-hors]').value)`)) === JSON.stringify(['Locataire', '06088123456A1', '120', jour(5), '110']));
-  await js(`finFeuille();S.tab='Alertes';render()`); await W(300); ok('alertes en clair', /Accord écrit manquant\s+Studio Promenade/.test(await texte('body'))); await photo('conf-alertes');
+  await js(`finFeuille();S.tab='Ma journée';render()`); await W(300); ok('alertes en clair', /Accord écrit manquant\s+Studio Promenade/.test(await texte('body'))); await photo('conf-alertes');
   await js(`S.tab='Logements';render()`); await W(2200); await photo('conf-logements'); ok('logements sans débordement', await large());
   await js(`$('[data-export]').click()`); await attendre(() => js(`return !!$('#x-part')`)); await photo('conf-decompte'); ok('décompte affiché', /Studio Promenade/.test(await texte('#sheet')) && await large());
   const csv = await js(`return csvDecompte((await server('api',S.token,{action:'exportConformite',payload:{annee:+S.data.today.slice(0,4)}})).data)`), piege = await js(`return csvDecompte({annee:2027,logements:[{nom:'=1+1;"x"',adresse:'',numero:'',usage:'',hors:0,total:0,sejours:[]}]})`);
