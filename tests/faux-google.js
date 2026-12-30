@@ -45,7 +45,7 @@ function monter({ logements = [], maintenant = '2027-01-10T10:00:00+01:00' } = {
   f.Proprietaires.appendRow(['P-001', 'M. Test', '', '']);
   [['U-1', 'Gérant', 'Gestion'], ['U-2', 'Agent', 'Ménage']].forEach(p => f.Codes.appendRow([p[0], p[1], p[2], '', 'Oui', '', '', p[0] === 'U-1' ? 'gerant@exemple.fr' : '']));
   class D extends Date { constructor(...a) { a.length ? super(...a) : super(etat.now); } static now() { return etat.now; } }
-  const cache = {}, classeur = { getSheetByName: n => f[n] || null, insertSheet: n => (f[n] = feuille(n, [])) };
+  const cache = etat.cache = {}, classeur = { getSheetByName: n => f[n] || null, insertSheet: n => (f[n] = feuille(n, [])) };
   const ctx = {
     Date: D, console,
     SpreadsheetApp: { getActive: () => classeur, flush() {} },

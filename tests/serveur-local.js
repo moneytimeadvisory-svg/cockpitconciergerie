@@ -17,7 +17,7 @@ http.createServer((q, r) => {
   if (q.url === '/dernier-mail') return r.end(JSON.stringify(m.etat.mails.at(-1) || null).replace(/https:[^#]*#/, 'http://localhost:8123/#'));
   if (q.url === '/dernier-push') return r.end(JSON.stringify(m.etat.push.at(-1) || null));      // relayé pour de vrai par tests/navigateur.js
   if (q.url === '/config.js') { r.setHeader('Content-Type', 'text/javascript'); return r.end("window.COCKPIT_API='/api';"); }
-  const f = { '/sw.js': 'text/javascript', '/manifest.webmanifest': 'application/manifest+json', '/icon-192.png': 'image/png', '/icon-512.png': 'image/png', '/icon-180.png': 'image/png', '/badge-96.png': 'image/png' }[q.url];
+  const f = { '/sw.js': 'text/javascript', '/app.js': 'text/javascript', '/manifest.webmanifest': 'application/manifest+json', '/icon-192.png': 'image/png', '/icon-512.png': 'image/png', '/icon-180.png': 'image/png', '/badge-96.png': 'image/png' }[q.url];
   if (f) { r.setHeader('Content-Type', f); return r.end(fs.readFileSync(path.join(__dirname, '..', q.url))); }
   r.setHeader('Content-Type', 'text/html; charset=utf-8'); r.end(fs.readFileSync(path.join(__dirname, '..', 'index.html')));
 }).listen(+process.env.PORT || 8123, '127.0.0.1', () => ['U-1', 'U-2'].forEach(p => console.log(p, m.ctx.nouveauLien_(p, 48).replace(/^.*#/, 'http://localhost:8123/#'))));

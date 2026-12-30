@@ -1,6 +1,6 @@
 /* Cockpit Conciergerie : ouverture sans réseau, envoi en arrière-plan, notifications. Ne s'occupe que de la page principale, jamais de modele/, planb/ ou demos/. */
 self.window=self;importScripts('config.js');
-const CACHE='cockpit-1',BASE=new URL('./',self.location).pathname,FICHIERS=['./','config.js','manifest.webmanifest','icon-192.png'];
+const CACHE='cockpit-2',BASE=new URL('./',self.location).pathname,FICHIERS=['./','config.js','app.js','manifest.webmanifest','icon-192.png'];
 const POLICES=['fonts.googleapis.com','fonts.gstatic.com'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FICHIERS.map(f=>new Request(f,{cache:'reload'})))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith('cockpit-')&&k!==CACHE)await caches.delete(k);await self.clients.claim()})()));

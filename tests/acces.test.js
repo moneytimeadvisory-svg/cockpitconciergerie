@@ -7,6 +7,8 @@ const g = (m, a, p) => m.appel('U-1', a, p);
 const jeton = lien => { const x = /#e=([0-9a-f]{64})$/.exec(lien); assert.ok(x, lien); return x[1]; };
 const poste = (m, fn, ...args) => m.poste({ fn, args });
 const demande = (m, mail = MAIL) => poste(m, 'demanderLien', mail);
+/** Oublie une partie de la mémoire courte, comme si une heure était passée. */
+const vider = (m, debut) => { for (const k of Object.keys(m.etat.cache)) if (k.startsWith(debut)) delete m.etat.cache[k]; };
 const recu = m => jeton(/https:\/\/\S+/.exec(m.etat.mails.at(-1).body)[0]);
 const lire = (m, t) => poste(m, 'api', t, { action: 'listMenages' });
 
@@ -18,9 +20,19 @@ test('gérant : e-mail, lien, connecté ; toujours connecté trois semaines apr�
 test('30 jours sans utilisation : déconnecté', () => {
   const m = un(); demande(m); const r = poste(m, 'entrer', recu(m)); m.avancer(31 * 24); assert.equal(lire(m, r.token).session, true);
 });
-test('un lien ne sert qu’une fois, et un nouveau lien annule le précédent', () => {
+test('un lien ne sert qu’une fois ; une demande venue de n’importe qui n’annule aucun lien déjà envoyé', () => {
   const m = un(); demande(m); const a = recu(m); assert.equal(poste(m, 'entrer', a).ok, true); assert.equal(poste(m, 'entrer', a).ok, false);
-  m.avancer(1); demande(m); const b = recu(m); m.avancer(0.1); demande(m); assert.equal(poste(m, 'entrer', b).ok, false); assert.equal(poste(m, 'entrer', recu(m)).ok, true);
+  m.avancer(1); demande(m); const b = recu(m); m.avancer(0.1); demande(m); assert.equal(poste(m, 'entrer', b).ok, true); assert.equal(poste(m, 'entrer', recu(m)).ok, true);
+  const p = g(m, 'addPersonne', { nom: 'Nadia', role: 'Ménage', email: 'nadia@exemple.fr' }); demande(m, 'nadia@exemple.fr'); assert.equal(poste(m, 'entrer', jeton(p.lien)).ok, true);
+});
+test('un lien créé par la gestion remplace le précédent', () => {
+  const m = un(), p = g(m, 'addPersonne', { nom: 'Nadia', role: 'Ménage' }), n = g(m, 'nouveauLien', { id: p.id }); assert.equal(poste(m, 'entrer', jeton(p.lien)).ok, false); assert.equal(poste(m, 'entrer', jeton(n.lien)).ok, true);
+});
+test('demandes de lien : plafond par adresse sur 6 heures et plafond de tout le compte', () => {
+  const m = un(); for (let i = 0; i < 40; i++) { if (i % 5 === 0) vider(m, 'd:'); demande(m); } assert.equal(m.etat.mails.length, 8);
+  const n = un(); for (let i = 0; i < 30; i++) g(n, 'addPersonne', { nom: 'P' + i, role: 'Ménage', email: 'p' + i + '@exemple.fr' });
+  for (let i = 0; i < 30; i++) demande(n, 'p' + i + '@exemple.fr'); assert.equal(n.etat.mails.length, 20);
+  assert.deepEqual(demande(n, 'inconnu@exemple.fr'), demande(n, 'p29@exemple.fr'));
 });
 test('lien reçu par e-mail : expire après 15 minutes ; lien d’équipe : après 48 heures', () => {
   const m = un(); demande(m); const a = recu(m); m.avancer(0.3); assert.equal(poste(m, 'entrer', a).ok, false);

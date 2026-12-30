@@ -10,6 +10,8 @@ var LIEN_EQUIPE_H = 48;        // lien partagé par la gestion
 var APPAREIL_H = 30 * 24;      // un appareil inutilisé pendant 30 jours est déconnecté
 var COL_CODE = 'Code d\'accès';
 var MAX_DEMANDES = 5;          // demandes de lien par heure et par adresse
+var MAX_DEMANDES_6H = 8;       // et par tranche de 6 heures : une adresse connue ne peut pas être inondée
+var MAX_MAILS_6H = 20;         // liens envoyés par tranche de 6 heures, toutes adresses confondues : le quota d'e-mails du compte ne peut pas être vidé
 
 /** Texte simple, jamais une page HtmlService : une telle page permettrait à un visiteur d'appeler les fonctions du script par google.script.run. */
 function doGet() { return ContentService.createTextOutput('Cockpit Conciergerie : ouvrez ' + APP_URL); }
@@ -58,7 +60,8 @@ function fermerTout_(id, type, sauf) {
   var t = acces_();
   t.rows.forEach(function (r) { if (r['ID personne'] === id && r['Empreinte'] !== 'fermé' && r['Empreinte'] !== sauf && (!type || r['Type'] === type)) fermer_(t, r); });
 }
-function nouveauLien_(id, heures) { fermerTout_(id, 'lien'); return APP_URL + '#e=' + creerAcces_(id, 'lien', heures, ''); }
+/** garder : laisse valables les liens déjà envoyés. Sinon le nouveau lien les remplace. */
+function nouveauLien_(id, heures, garder) { if (!garder) fermerTout_(id, 'lien'); return APP_URL + '#e=' + creerAcces_(id, 'lien', heures, ''); }
 function verrou_(f) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(15000)) return { ok: false, error: 'Serveur occupé, réessayez' };
@@ -70,17 +73,19 @@ function demanderLien_(email) {
   var m = typeof email === 'string' ? email.trim().toLowerCase() : '';
   if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(m) || m.length > 120) return { ok: false, error: 'E-mail invalide' };
   return verrou_(function () {
-    var cache = CacheService.getScriptCache(), k = 'd:' + empreinte_(m), n = Number(cache.get(k) || 0);
+    var cache = CacheService.getScriptCache(), k = 'd:' + empreinte_(m), k6 = 'j:' + empreinte_(m), n = Number(cache.get(k) || 0), n6 = Number(cache.get(k6) || 0), t = Number(cache.get('mails') || 0);
     if (n >= MAX_DEMANDES) return { ok: false, error: 'Trop de demandes. Réessayez dans une heure.' };
-    cache.put(k, String(n + 1), 3600);
+    if (n6 >= MAX_DEMANDES_6H || t >= MAX_MAILS_6H) return { ok: false, error: 'Trop de demandes. Réessayez plus tard, ou demandez un lien à votre gestionnaire.' };
+    cache.put(k, String(n + 1), 3600); cache.put(k6, String(n6 + 1), 21600);
     var p = table_('Codes').rows.filter(function (c) { return String(c['E-mail'] || '').trim().toLowerCase() === m && c['Actif'] === 'Oui' && !c['Révoqué le']; })[0];
-    if (p) envoyerLien_(p['ID personne'], m);
+    // N'importe qui peut faire cette demande : elle n'annule donc jamais un lien déjà envoyé.
+    if (p) { cache.put('mails', String(t + 1), 21600); envoyerLien_(p['ID personne'], m, true); }
     return { ok: true };
   });
 }
-function envoyerLien_(id, email) {
+function envoyerLien_(id, email, garder) {
   MailApp.sendEmail({ to: email, name: 'Cockpit Conciergerie', subject: 'Votre lien de connexion',
-    body: 'Bonjour,\n\nTouchez ce lien pour vous connecter :\n' + nouveauLien_(id, LIEN_MAIL_H) + '\n\nIl est valable 15 minutes et ne sert qu\'une fois. Si vous n\'avez rien demandé, ignorez ce message.' });
+    body: 'Bonjour,\n\nTouchez ce lien pour vous connecter :\n' + nouveauLien_(id, LIEN_MAIL_H, garder) + '\n\nIl est valable 15 minutes et ne sert qu\'une fois. Si vous n\'avez rien demandé, ignorez ce message.' });
   journal_(id, 'lien_envoye', 'Acces', id, 'par e-mail');
 }
 function entrer_(jeton, appareil) {

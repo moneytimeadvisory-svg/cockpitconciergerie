@@ -1,6 +1,6 @@
 // Chrome séparé, profil temporaire, format téléphone : outils communs aux parcours conformité et guide.
 const { spawn } = require('child_process'), fs = require('fs'), os = require('os'), path = require('path');
-const DOS = process.argv[2] || os.tmpdir(), CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', W = ms => new Promise(r => setTimeout(r, ms));
+const DOS = process.argv[2] || os.tmpdir(), CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', W = ms => new Promise(r => setTimeout(r, ms));
 async function attendre(f, n = 60) { for (let i = 0; i < n; i++) { try { const x = await f(); if (x) return x; } catch (e) {} await W(250); } throw new Error('délai dépassé'); }
 module.exports = async function parcours(port, suite) {
   const U = 'http://localhost:' + port + '/', dbg = port + 1000, enfants = [], erreurs = []; let echecs = 0;
@@ -8,7 +8,7 @@ module.exports = async function parcours(port, suite) {
   const lancer = (c, a, env) => enfants.push(spawn(c, a, { stdio: 'ignore', env: { ...process.env, ...env } }));
   try {
     lancer(process.execPath, [path.join(__dirname, 'serveur-local.js')], { PORT: String(port) }); await attendre(() => fetch(U).then(r => r.ok));
-    lancer(CHROME, ['--headless=new', '--remote-debugging-port=' + dbg, '--user-data-dir=' + fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-essai-')), '--no-first-run', 'about:blank']);
+    lancer(CHROME, ['--headless=new', ...(process.env.CHROME ? ['--no-sandbox'] : []), '--remote-debugging-port=' + dbg, '--user-data-dir=' + fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-essai-')), '--no-first-run', 'about:blank']);
     const v = await attendre(() => fetch('http://127.0.0.1:' + dbg + '/json/version').then(r => r.json())), ws = new WebSocket(v.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r);
     let n = 0, page; const att = {};
     ws.onmessage = e => { const d = JSON.parse(e.data); if (d.id) return att[d.id](d); if (d.method === 'Runtime.exceptionThrown') erreurs.push(d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text); };
