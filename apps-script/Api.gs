@@ -116,7 +116,7 @@ function api_(token, op) {
     var lock = LockService.getScriptLock();
     if (!lock.tryLock(15000)) throw new Error('Serveur occupé, réessayez');
     try {
-      if (!op.opId) throw new Error('Opération sans identifiant');
+      if (typeof op.opId !== 'string' || !/^[\w-]{1,80}$/.test(op.opId)) throw new Error('Opération sans identifiant');
       if (done_(op.opId)) return { ok: true, dup: true };
       var data = w(me, op.payload || {});
       SpreadsheetApp.getActive().getSheetByName('OpsTraitees').appendRow([op.opId, new Date(), me.id, op.action]);

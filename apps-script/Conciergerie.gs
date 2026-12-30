@@ -39,17 +39,19 @@ function nextId_(t, prefix, pad) {
   var s = String(max + 1); while (s.length < pad) s = '0' + s;
   return prefix + '-' + s;
 }
+/** Toute écriture passe par ici : un texte reste un texte, le classeur ne le calcule jamais. Les vraies formules passent par formula_. */
+function texteSeul_(v) { return typeof v === 'string' && /^\s*[=+\-@]/.test(v) ? "'" + v : v; }
 function appendRow_(t, obj) {
-  t.sh.appendRow(t.h.map(function (k) { return obj.hasOwnProperty(k) ? obj[k] : ''; }));
+  t.sh.appendRow(t.h.map(function (k) { return obj.hasOwnProperty(k) ? texteSeul_(obj[k]) : ''; }));
   return t.sh.getLastRow();
 }
-function setCell_(t, row, header, value) { t.sh.getRange(row, t.h.indexOf(header) + 1).setValue(value); }
+function setCell_(t, row, header, value) { t.sh.getRange(row, t.h.indexOf(header) + 1).setValue(texteSeul_(value)); }
 
 // ---------- Journal : chaque écriture est horodatée et attribuée ----------
 function journal_(personId, action, tab, rowId, detail) {
   var sh = SpreadsheetApp.getActive().getSheetByName('Journal');
   if (!sh) throw new Error('Onglet introuvable : Journal');
-  sh.appendRow([new Date(), personId, action, tab, rowId, detail || '']);
+  sh.appendRow([new Date(), personId, action, tab, rowId, texteSeul_(detail || '')]);
 }
 
 // ---------- Droits ----------
